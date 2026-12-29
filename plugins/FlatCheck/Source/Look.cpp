@@ -24,7 +24,7 @@ void text (juce::Graphics& g, const juce::String& s, Rectangle<float> r, Colour 
 {
     g.setColour (c);
     g.setFont (font (size, heavy));
-    g.drawText (s, r, j, true);
+    g.drawText (s, r.translated (0, -.75f), j, true);       // browsers sit text a touch higher
 }
 
 float wobble (float x, float s)     { return 1.7f * std::sin (x / 67 + s) + 1.1f * std::sin (x / 29 + s * 2.3f); }

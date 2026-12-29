@@ -13,7 +13,7 @@ public:
     virtual void style (const look::Theme&, juce::Colour accent);
     virtual void opened()                               {}
     virtual juce::Component& firstFocus()               { return done; }
-    void resized() override                             { done.setBounds (798 - done.idealWidth(), 8, done.idealWidth(), 40); }
+    void resized() override                             { done.setBounds (800 - done.idealWidth(), 8, done.idealWidth(), 40); }
     void paint (juce::Graphics&) override;
     bool keyPressed (const juce::KeyPress&) override;
 
@@ -104,10 +104,12 @@ public:
     juce::Component& firstFocus() override              { return asking ? (juce::Component&) done : text; }
     void resized() override;
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
 
     /** Loads the text, then asks about the target. On bad text it shows why. */
     void load (const juce::String& contents, const juce::String& name);
     void loadFile (const juce::File&);
+    void clear()                                        { text.clear(); }
 
 private:
     void refresh();

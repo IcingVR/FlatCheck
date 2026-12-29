@@ -21,6 +21,12 @@ MainPage::MainPage (FlatCheckProcessor& p)
     for (juce::Component* c : std::initializer_list<juce::Component*> { &graph, &name, &back, &next, &import_, &settings_, &aim, &bass, &treble, &mix, &amount, &estimate, &meter, &phase, &exportOff, &bypass })
         page.addAndMakeVisible (c);
 
+    brand.painter = [this] (juce::Graphics& g, juce::Rectangle<float> r, InkButton&) { look::text (g, "FlatCheck", r, theme.fg, 15, true, juce::Justification::centredRight); };
+    brand.setInterceptsMouseClicks (false, false);
+    brand.setWantsKeyboardFocus (false);
+    brand.setBounds (698, 8, 100, 40);
+    page.addAndMakeVisible (brand);
+
     for (Panel* q : std::initializer_list<Panel*> { &pick, &settings, &import })
     {
         addChildComponent (q);
@@ -197,8 +203,8 @@ void MainPage::refresh()
     {
         name.setButtonText (title);
         name.setBounds (22, 8, std::min (350, name.idealWidth()), 40);
-        int x = name.getRight() + 20;
-        for (auto* b : { &back, &next, &import_, &settings_ }) { b->setTopLeftPosition (x, 8); x += b->getWidth() + 20; }
+        int x = name.getRight() + 18;
+        for (auto* b : { &back, &next, &import_, &settings_ }) { b->setTopLeftPosition (x, 8); x += b->getWidth() + 18; }
     }
 
     const auto aimName = processor.apvts.getParameter ("aim")->getText (processor.apvts.getParameter ("aim")->convertTo0to1 ((float) SoundCurve (s.eq, [&] { auto q = s.settings; q.mix = false; return q; }(), *processor.data).aimInUse()), 40);
@@ -230,7 +236,7 @@ void MainPage::refresh()
     if (newLook)
     {
         menuStyle.theme = theme; menuStyle.accentNow = accent;
-        for (auto* b : { &name, &back, &next, &import_, &settings_, &aim, &mix, &estimate, &phase, &exportOff, &bypass }) b->style (theme, accent);
+        for (auto* b : { &brand, &name, &back, &next, &import_, &settings_, &aim, &mix, &estimate, &phase, &exportOff, &bypass }) b->style (theme, accent);
         for (auto* b : previews) b->style (theme, accent);
         for (auto* k : { &amount, &bass, &treble }) k->style (theme, accent);
         for (Panel* q : std::initializer_list<Panel*> { &pick, &settings, &import }) q->style (theme, accent);

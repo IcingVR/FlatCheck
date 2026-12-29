@@ -43,7 +43,7 @@ private:
     juce::TooltipWindow* tips = nullptr;
 
     Page page { *this };
-    InkButton name, back { "back" }, next { "next" }, import_ { "import EQ" }, settings_ { "settings" }, aim, mix { "Mix" }, estimate, phase, exportOff, bypass;
+    InkButton brand, name, back { "back" }, next { "next" }, import_ { "import EQ" }, settings_ { "settings" }, aim, mix { "Mix" }, estimate, phase, exportOff, bypass;
     juce::OwnedArray<InkButton> previews;
     Knob amount, bass, treble;
     Meter meter;

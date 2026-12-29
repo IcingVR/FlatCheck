@@ -326,7 +326,7 @@ void SettingsPanel::resized()
     {
         auto& o = options[i];
         const bool right = i >= 4 && i < 8;
-        o.area = i == 8 ? juce::Rectangle<int> (22, 364, 361, 42) : juce::Rectangle<int> (right ? 437 : 22, 108 + (int) (i % 4) * 43, 361, 42);
+        o.area = i == 8 ? juce::Rectangle<int> (22, 362, 361, 41) : juce::Rectangle<int> (right ? 437 : 22, 107 + (int) (i % 4) * 42, 361, 41);
         int x = o.area.getRight();
         for (size_t k = o.buttons.size(); k-- > 0;)
         {
@@ -335,13 +335,13 @@ void SettingsPanel::resized()
             o.buttons[k]->setBounds (x, o.area.getY() + 5, w, 32);
         }
     }
-    reset.setBounds (22, 410, reset.idealWidth(), 40);
+    reset.setBounds (22, 404, reset.idealWidth(), 40);
 }
 
 void SettingsPanel::paint (juce::Graphics& g)
 {
     Panel::paint (g);
-    for (auto [title, x, y] : std::initializer_list<std::tuple<const char*, float, float>> { { "Look", 22.f, 81.f }, { "Sound", 437.f, 81.f }, { "Setup", 22.f, 337.f }, { "About", 437.f, 337.f } })
+    for (auto [title, x, y] : std::initializer_list<std::tuple<const char*, float, float>> { { "Look", 22.f, 81.f }, { "Sound", 437.f, 81.f }, { "Setup", 22.f, 334.f }, { "About", 437.f, 334.f } })
         look::text (g, title, { x, y, 300, 25 }, theme.fg, 18, true);
 
     for (auto& o : options)
@@ -358,9 +358,9 @@ void SettingsPanel::paint (juce::Graphics& g)
         g.drawFittedText (s, juce::Rectangle<float> (x, y, w, h).toNearestInt(), juce::Justification::topLeft, 6, 1.0f);
     };
     if (processor.param ("exportOff") > .5f)
-        lines ("Real-time exports can't be detected. For those, hit Bypass by hand before you export.", 437, 285, 361, 38);
+        lines ("Real-time exports can't be detected. For those, hit Bypass by hand before you export.", 437, 281, 361, 38);
     lines ("Headphone list from AutoEq by Jaakko Pasanen, MIT license. Based on Earware by Aila Scott, GPL 3.0. "
-           "Built with JUCE. Font: Zen Maru Gothic, OFL. Version " FLATCHECK_VERSION ".", 437, 368, 361, 80);
+           "Built with JUCE. Font: Zen Maru Gothic, OFL. Version " FLATCHECK_VERSION ".", 437, 364, 361, 80);
 }
 
 //==============================================================================
@@ -371,9 +371,10 @@ ImportPanel::ImportPanel (FlatCheckProcessor& p) : Panel (p)
     text.setReturnKeyStartsNewLine (true);
     text.setFont (look::font (14));
     text.setLineSpacing (1.15f);
-    text.setIndents (14, 12);
+    text.setIndents (16, 16);
     text.setTitle ("EQ text");
     text.onEscapeKey = [this] { if (onClose) onClose(); };
+    text.onTextChange = [this] { repaint (text.getBounds()); };
     addAndMakeVisible (text);
 
     for (auto* b : { &use, &chooseFile, &another }) { b->isPatch = true; addAndMakeVisible (b); }
@@ -405,7 +406,7 @@ void ImportPanel::style (const look::Theme& t, juce::Colour a)
     Panel::style (t, a);
     for (auto* b : { &use, &chooseFile, &another }) b->style (t, a);
     for (auto* b : targets) b->style (t, a);
-    styleEditor (text, t, a, "Preamp: -4.9 dB\nFilter 1: ON LSC Fc 105 Hz Gain 0.1 dB Q 0.70\nFilter 2: ON PK Fc 9538 Hz Gain 4.7 dB Q 0.99");
+    styleEditor (text, t, a, {});
 }
 
 void ImportPanel::opened()
@@ -418,7 +419,7 @@ void ImportPanel::opened()
 void ImportPanel::resized()
 {
     Panel::resized();
-    text.setBounds (22, 109, 776, 409);
+    text.setBounds (22, 108, 776, problem.isEmpty() ? 430 : 410);
     use.setBounds (22, 550, use.idealWidth(), 32);
     chooseFile.setBounds (use.getRight() + 14, 550, chooseFile.idealWidth(), 32);
     int x = 22;
@@ -428,6 +429,7 @@ void ImportPanel::resized()
 
 void ImportPanel::refresh()
 {
+    resized();
     text.setVisible (! asking); use.setVisible (! asking); chooseFile.setVisible (! asking);
     another.setVisible (asking);
     for (int i = 0; i < targets.size(); ++i)
@@ -450,6 +452,18 @@ void ImportPanel::loadFile (const juce::File& f)
 {
     if (f.getSize() > 1024 * 1024) { problem = "That file is too big to be an EQ."; asking = false; refresh(); return; }
     load (f.loadFileAsString(), f.getFileNameWithoutExtension().replace (" ParametricEQ", {}));
+}
+
+void ImportPanel::paintOverChildren (juce::Graphics& g)
+{
+    // JUCE's own hint only has room for one line.
+    if (asking || ! text.isEmpty()) return;
+    float y = 126;
+    for (auto* line : { "Preamp: -4.9 dB", "Filter 1: ON LSC Fc 105 Hz Gain 0.1 dB Q 0.70", "Filter 2: ON PK Fc 9538 Hz Gain 4.7 dB Q 0.99" })
+    {
+        look::text (g, line, { 38, y, 740, 22 }, theme.soft, 14);
+        y += 22.4f;
+    }
 }
 
 void ImportPanel::paint (juce::Graphics& g)

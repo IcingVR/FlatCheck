@@ -89,7 +89,7 @@ struct WindowTests : juce::UnitTest
             p.setParam ("bypass", 0); m.refresh();
             m.openPanel (m.pick); m.pick.search ("aria"); m.pick.showVersions (1); save (shot (m), t + "-pick"); m.pick.search ({});
             m.openPanel (m.settings); save (shot (m), t + "-settings");
-            m.openPanel (m.import); save (shot (m), t + "-import");
+            m.import.clear(); m.openPanel (m.import); save (shot (m), t + "-import");
             m.import.load ("Filter 1: ON PK Fc 100 Hz", "x"); save (shot (m), t + "-import-error");
             m.import.load ("Filter 1: ON PK Fc 100 Hz Gain 2 dB Q 1", "My import"); save (shot (m), t + "-import-target");
             m.closePanels();
