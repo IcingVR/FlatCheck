@@ -25,6 +25,18 @@ struct WindowTests : juce::UnitTest
         juce::PNGImageFormat().writeImageToStream (im, out);
     }
 
+    /** The visible button with these words, wherever it is. */
+    static InkButton* button (juce::Component& c, const juce::String& words)
+    {
+        for (auto* child : c.getChildren())
+        {
+            if (! child->isVisible()) continue;
+            if (auto* b = dynamic_cast<InkButton*> (child); b != nullptr && b->getButtonText() == words) return b;
+            if (auto* b = button (*child, words)) return b;
+        }
+        return nullptr;
+    }
+
     static bool same (const juce::Image& a, const juce::Image& b)
     {
         for (int y = 0; y < a.getHeight(); ++y)
@@ -157,6 +169,201 @@ struct WindowTests : juce::UnitTest
             k.mouseDrag (event (50, -6, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::shiftModifier)));
             expectWithinAbsoluteError (p.param ("bass"), 2.2f, 1e-4f);
             k.mouseUp (event (50, -6, {}));
+        }
+
+        beginTest ("Back and next only visit saved headphones, and an import can come back");
+        {
+            const auto original = p.prefs->get ("saved", {});
+            p.prefs->set ("saved", {});
+            const auto& d = *p.data;
+            const juce::String gate ("Truthear Gate"), aria ("Moondrop Aria"), other ("KZ ZS10 Pro");
+            const auto onNow = [&] { return p.snapshot().eq->name; };
+            const auto check = [&] (bool enabled) { m.closePanels(); m.refresh(); expect (button (m, "back")->isEnabled() == enabled && button (m, "next")->isEnabled() == enabled); };
+            const auto press = [&] (const char* which) { button (m, which)->onClick(); m.refresh(); };
+
+            p.chooseHeadphone (d.find (gate));
+            check (false);
+            press ("next"); expectEquals (onNow(), gate);
+            p.prefs->toggleSaved (gate); check (false);         // the only saved one is already on
+            p.prefs->toggleSaved ("Not a headphone"); check (false);
+            p.prefs->toggleSaved (aria); check (true);
+            p.prefs->toggleSaved (other); check (true);
+
+            // Whatever was last searched for makes no difference.
+            m.openPanel (m.pick); m.pick.search ("sennheiser"); m.closePanels();
+            juce::StringArray visited;
+            for (int i = 0; i < 3; ++i) { press ("next"); visited.add (onNow()); }
+            expect (visited.contains (aria) && visited.contains (other) && visited[2] == gate, visited.joinIntoString (", "));
+            press ("back"); expectEquals (onNow(), visited[1]);
+
+            // From one that isn't saved, both still land on a saved one.
+            p.chooseHeadphone (d.find ("Sennheiser HD 600")); press ("next");
+            expect (p.prefs->isSaved (onNow()));
+
+            for (auto* way : { "back", "next", "picker", "another import" })
+            {
+                expect (p.importEq ("Filter 1: ON PK Fc 1234 Hz Gain 2.5 dB Q 1.5", gate, 2).isEmpty());    // same name as a saved headphone
+                const auto mine = p.snapshot().eq;
+                check (true);
+                const juce::String w (way);
+                if (w == "picker") p.chooseHeadphone (d.find (aria));
+                else if (w == "another import") p.importEq ("Filter 1: ON PK Fc 500 Hz Gain 1 dB Q 1", "second");
+                else press (way);
+                expect (p.snapshot().eq != mine && p.replacedImport() == mine, w);
+
+                // It's kept in the project too.
+                juce::MemoryBlock state;
+                p.getStateInformation (state);
+                FlatCheckProcessor q;
+                q.setStateInformation (state.getData(), (int) state.getSize());
+                q.bringBackImport();
+                const auto again = q.snapshot().eq;
+                expect (again != nullptr && again->imported && again->bands == mine->bands && again->name == mine->name && again->target.name == mine->target.name && q.importTarget() == 2, w);
+
+                m.openPanel (m.import);
+                if (w == "next") save (shot (m), "dark-import-back");
+                auto* undo = button (m, "bring back " + gate);
+                expect (undo != nullptr, w);
+                if (undo != nullptr) undo->onClick();
+                expect (p.snapshot().eq == mine && p.importTarget() == 2, w);
+                expect ((p.replacedImport() != nullptr) == (w == "another import"), w);
+            }
+            // With nothing saved there is nowhere to go, so an import can't be stepped away from.
+            p.prefs->set ("saved", {}); check (false);
+            const auto still = p.snapshot().eq; press ("next"); expect (p.snapshot().eq == still);
+            p.prefs->set ("saved", original);
+            p.chooseHeadphone (d.find (gate));
+        }
+
+        beginTest ("A new copy opens without preview or bypass, a saved project restores both");
+        {
+            p.setParam ("amount", 70); p.setMix (true);
+            for (int bypass : { 0, 1 }) for (int preview = 0; preview < 5; ++preview)
+            {
+                p.setParam ("preview", (float) preview); p.setParam ("bypass", (float) bypass);
+                p.rememberSetup();
+                juce::MemoryBlock project;
+                p.getStateInformation (project);
+
+                FlatCheckProcessor fresh;
+                expectEquals (fresh.param ("preview"), 0.0f); expectEquals (fresh.param ("bypass"), 0.0f);
+                expectEquals (fresh.param ("amount"), 70.0f);
+                expect (fresh.snapshot().eq != nullptr && fresh.snapshot().eq->name == "Truthear Gate" && fresh.snapshot().settings.mix);
+
+                fresh.setStateInformation (project.getData(), (int) project.getSize());
+                expectEquals (fresh.param ("preview"), (float) preview); expectEquals (fresh.param ("bypass"), (float) bypass);
+            }
+            p.setParam ("preview", 0); p.setParam ("bypass", 0); p.setParam ("amount", 80); p.setMix (false);
+        }
+
+        beginTest ("The Mix button is big and always says on or off");
+        {
+            {
+                p.prefs->set ("keep", "no");
+                FlatCheckProcessor fresh;
+                expect (! fresh.snapshot().settings.mix);
+                p.prefs->set ("keep", "yes");
+
+                // A project from before Mix existed has no word about it, and stays off.
+                juce::ValueTree old (p.apvts.state.getType());
+                juce::MemoryBlock block;
+                juce::AudioProcessor::copyXmlToBinary (*old.createXml(), block);
+                fresh.setMix (true);
+                fresh.setStateInformation (block.getData(), (int) block.getSize());
+                expect (! fresh.snapshot().settings.mix);
+            }
+            m.closePanels(); m.refresh();
+            auto* b = button (m, "Mix off");
+            expect (b != nullptr && button (m, "Mix on") == nullptr);
+            if (b != nullptr)
+            {
+                expect (b->getWidth() >= 80 && b->getHeight() >= 36);
+                b->onClick(); m.refresh();
+                expect (p.snapshot().settings.mix && button (m, "Mix on") == b && b->getTitle().endsWith ("on"));
+                b->onClick(); m.refresh();
+                expect (! p.snapshot().settings.mix && button (m, "Mix off") == b && b->getTitle().endsWith ("off"));
+            }
+        }
+
+        beginTest ("The measurement source is shown, and the picker marks the version that is on");
+        {
+            const auto& d = *p.data;
+            // Where one source is listed twice, the right one of the two is marked, after reopening too.
+            for (int at = 0; at < (int) d.models.size(); ++at)
+            {
+                const auto& model = d.models[(size_t) at];
+                juce::StringArray names;
+                bool twice = false;
+                for (auto& q : model.profiles) twice = ! names.addIfNotAlreadyThere (d.sources[(size_t) q.source].fullName()) || twice;
+                if (! twice) continue;
+                logMessage ("  same source twice: " + model.name + " (" + names.joinIntoString ("; ") + ")");
+                for (int i = 0; i < (int) model.profiles.size(); ++i)
+                {
+                    p.chooseHeadphone (at, i);
+                    juce::MemoryBlock state;
+                    p.getStateInformation (state); p.setStateInformation (state.getData(), (int) state.getSize());
+                    m.closePanels(); m.openPanel (m.pick);
+                    expectEquals (m.pick.activeVersion (at), i);
+                }
+            }
+
+            const int aria = d.find ("Moondrop Aria");
+            for (int i = 0; i < (int) d.models[(size_t) aria].profiles.size(); ++i)
+            {
+                p.chooseHeadphone (aria, i);
+                m.closePanels(); m.refresh();
+                const auto from = d.sources[(size_t) d.models[(size_t) aria].profiles[(size_t) i].source].fullName();
+                expect (button (m, "measured by " + from) != nullptr, from);
+                m.openPanel (m.pick);
+                expectEquals (m.pick.activeVersion (aria), i);
+                expectEquals (m.pick.activeVersion (d.find ("Truthear Gate")), -1);
+            }
+            for (auto* theme : { "dark", "paper" })
+            {
+                p.prefs->set ("theme", theme);
+                p.chooseHeadphone (aria, 3); m.closePanels(); m.refresh();
+                save (shot (m), juce::String (theme) + "-version");
+                m.openPanel (m.pick); m.pick.search ("aria"); m.pick.showVersions (1);
+                save (shot (m), juce::String (theme) + "-pick-version");
+                m.pick.search ({});
+            }
+            p.prefs->set ("theme", "dark");
+            p.importEq ("Filter 1: ON PK Fc 100 Hz Gain 2 dB Q 1", "Moondrop Aria");
+            m.closePanels(); m.refresh();
+            expect (button (m, "imported EQ") != nullptr);
+            m.openPanel (m.pick);
+            expectEquals (m.pick.activeVersion (aria), -1);
+            m.closePanels();
+        }
+
+        beginTest ("Reset everything asks first");
+        {
+            p.chooseHeadphone (p.data->find ("Truthear Gate")); p.setParam ("bass", 3); p.prefs->set ("range", "18");
+            const auto original = p.prefs->get ("saved", {});
+            p.prefs->set ("saved", "Moondrop Aria");
+            const auto untouched = [&] { return p.snapshot().eq != nullptr && p.param ("bass") == 3.0f && p.prefs->get ("range", {}) == "18"; };
+            for (auto* theme : { "dark", "paper" })
+            {
+                p.prefs->set ("theme", theme); m.refresh();
+                m.openPanel (m.settings);
+                button (m, "Reset everything")->onClick();
+                expect (untouched() && button (m, "Reset everything") == nullptr);
+                save (shot (m), juce::String (theme) + "-reset");
+                button (m, "cancel")->onClick();
+                expect (untouched() && button (m, "Reset everything") != nullptr && button (m, "yes, reset") == nullptr);
+            }
+            button (m, "Reset everything")->onClick();
+            m.settings.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));     // Escape is a no, and stays on the page
+            expect (untouched() && m.settings.isVisible() && button (m, "Reset everything") != nullptr);
+            button (m, "Reset everything")->onClick();
+            m.closePanels(); m.openPanel (m.settings);                              // so is leaving
+            expect (untouched() && button (m, "yes, reset") == nullptr);
+            button (m, "Reset everything")->onClick();
+            button (m, "yes, reset")->onClick();
+            expect (p.snapshot().eq == nullptr && p.param ("bass") == 0.0f && p.prefs->get ("range", {}) == "12");
+            expectEquals (p.prefs->get ("saved", {}), juce::String ("Moondrop Aria"));
+            expect (button (m, "Reset everything") != nullptr);
+            p.prefs->set ("saved", original);
         }
     }
 };

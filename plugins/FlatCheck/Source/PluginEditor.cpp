@@ -24,8 +24,14 @@ MainPage::MainPage (FlatCheckProcessor& p)
     brand.painter = [this] (juce::Graphics& g, juce::Rectangle<float> r, InkButton&) { look::text (g, "FlatCheck", r, theme.fg, 15, true, juce::Justification::centredRight); };
     brand.setInterceptsMouseClicks (false, false);
     brand.setWantsKeyboardFocus (false);
-    brand.setBounds (698, 8, 100, 40);
+    brand.setBounds (698, 0, 100, 40);
     page.addAndMakeVisible (brand);
+
+    source.painter = [this] (juce::Graphics& g, juce::Rectangle<float> r, InkButton& b) { look::text (g, b.getButtonText(), r, theme.soft, 13); };
+    source.setInterceptsMouseClicks (false, false);
+    source.setWantsKeyboardFocus (false);
+    source.setBounds (22, 35, 630, 17);
+    page.addAndMakeVisible (source);
 
     for (Panel* q : std::initializer_list<Panel*> { &pick, &settings, &import })
     {
@@ -66,8 +72,15 @@ MainPage::MainPage (FlatCheckProcessor& p)
         look::stroke (g, arrow, c, 2);
     };
 
-    mix.isPatch = true;
-    mix.setTitle ("Mix, a version of the headphone EQ for mixing");
+    mix.painter = [this] (juce::Graphics& g, juce::Rectangle<float> r, InkButton& b)
+    {
+        // Filled when on, only an outline when off, and it says which in words too.
+        const bool on = now.settings.mix;
+        const auto shape = look::patch (r.reduced (1.5f));
+        if (on) { g.setColour (accent); g.fillPath (shape); }
+        look::stroke (g, shape, on ? look::ink : theme.fg, 1.8f);
+        look::text (g, b.getButtonText(), r, on ? look::ink : theme.fg, 17, true, juce::Justification::centred);
+    };
     mix.onClick = [this] { processor.setMix (! now.settings.mix); };
     estimate.onClick = [this] { processor.setEstimateBass (! now.settings.estimateBass); };
     estimate.painter = [this] (juce::Graphics& g, juce::Rectangle<float> r, InkButton&)
@@ -145,7 +158,7 @@ void MainPage::layout()
     bass.setBounds (18, 352, 100, 100);
     treble.setBounds (118, 402, 100, 100);
     amount.setBounds (288, 281, 244, 244);
-    mix.setBounds (581 - mix.idealWidth(), 274, mix.idealWidth(), 32);
+    mix.setBounds (581 - 84, 274, 84, 38);
     meter.setBounds (608, 368, 192, 44);
     phase.setBounds (608, 446, 192, 38);
     exportOff.setBounds (608, 484, 192, 38);
@@ -202,14 +215,21 @@ void MainPage::refresh()
     if (first || title != name.getButtonText())
     {
         name.setButtonText (title);
-        name.setBounds (22, 8, std::min (350, name.idealWidth()), 40);
+        name.setBounds (22, 4, std::min (350, name.idealWidth()), 32);
         int x = name.getRight() + 18;
-        for (auto* b : { &back, &next, &import_, &settings_ }) { b->setTopLeftPosition (x, 8); x += b->getWidth() + 18; }
+        for (auto* b : { &back, &next, &import_, &settings_ }) { b->setTopLeftPosition (x, 0); x += b->getWidth() + 18; }
     }
 
     const auto aimName = processor.apvts.getParameter ("aim")->getText (processor.apvts.getParameter ("aim")->convertTo0to1 ((float) SoundCurve (s.eq, [&] { auto q = s.settings; q.mix = false; return q; }(), *processor.data).aimInUse()), 40);
     aim.setButtonText (aimName);
-    mix.setToggleState (s.settings.mix, juce::dontSendNotification);
+    if (mixChanged)
+    {
+        mix.setButtonText (s.settings.mix ? "Mix on" : "Mix off");
+        mix.setTitle (juce::String ("Mix, a version of the headphone EQ for mixing: ") + (s.settings.mix ? "on" : "off"));
+        mix.repaint();
+    }
+    const bool canStep = pick.canStep();
+    back.setEnabled (canStep); next.setEnabled (canStep);
     if (mixChanged)
     {
         amount.setAlpha (s.settings.mix ? .35f : 1.0f);
@@ -229,6 +249,8 @@ void MainPage::refresh()
     put (trebleWords, "Treble " + signedDb (processor.param ("treble")), { 118, 505, 112, 24 });
     const double pre = s.bypassed ? 0.0 : curve.preampDb() + s.match;
     put (preamp, (pre < -.05 ? juce::String (pre, 1) : juce::String ("0.0")) + " dB", { 604, 298, 200, 38 });
+    source.setButtonText (s.eq == nullptr ? juce::String() : s.eq->imported ? juce::String ("imported EQ")
+                                           : s.eq->source.isEmpty() ? juce::String() : "measured by " + s.eq->source);
     phase.repaint(); exportOff.repaint();
     if (bypassChanged) bypass.repaint();
     if (previewChanged) for (auto* b : previews) b->repaint();
@@ -236,7 +258,7 @@ void MainPage::refresh()
     if (newLook)
     {
         menuStyle.theme = theme; menuStyle.accentNow = accent;
-        for (auto* b : { &brand, &name, &back, &next, &import_, &settings_, &aim, &mix, &estimate, &phase, &exportOff, &bypass }) b->style (theme, accent);
+        for (auto* b : { &brand, &source, &name, &back, &next, &import_, &settings_, &aim, &mix, &estimate, &phase, &exportOff, &bypass }) b->style (theme, accent);
         for (auto* b : previews) b->style (theme, accent);
         for (auto* k : { &amount, &bass, &treble }) k->style (theme, accent);
         for (Panel* q : std::initializer_list<Panel*> { &pick, &settings, &import }) q->style (theme, accent);

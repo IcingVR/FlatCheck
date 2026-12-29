@@ -26,6 +26,9 @@ public:
     static juce::StringArray importTargetNames();
     int importTarget() const;
     void setImportTarget (int);
+    /** The last import that something else replaced, so it can always come back. Null if there is none. */
+    flat::EqPtr replacedImport() const          { const juce::ScopedLock sl (stateLock); return keptImport; }
+    void bringBackImport();
 
     /** The optional Mix version of the headphone's EQ. Changes no other setting. */
     void setMix (bool);
@@ -41,6 +44,7 @@ public:
         bool bypassed = false;
     };
     Snapshot snapshot();
+    flat::EqPtr currentEq() const               { const juce::ScopedLock sl (stateLock); return eq; }
     uint32_t changeCount() const                { return wanted.load(); }
 
     float param (const char* id) const          { return apvts.getRawParameterValue (id)->load(); }
@@ -85,6 +89,7 @@ private:
 
     flat::Settings readSettings() const;
     void replaceEq (std::shared_ptr<flat::LoadedEq>);
+    void keepImport();
     FilterPtr makeFilter (const Snapshot&, double rate) const;
     juce::ValueTree saveState();
     void loadState (juce::ValueTree);
@@ -93,6 +98,8 @@ private:
     juce::CriticalSection stateLock, buildLock;
     flat::EqPtr eq;
     int importTargetIndex = 0;
+    flat::EqPtr keptImport;
+    int keptTargetIndex = 0;
     bool mix = false, estimateBass = true;
 
     std::atomic<uint32_t> wanted { 1 }, built { 0 };

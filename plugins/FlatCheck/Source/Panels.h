@@ -37,10 +37,13 @@ public:
     void paint (juce::Graphics&) override;
     bool keyPressed (const juce::KeyPress&) override;
 
-    /** For back and next: walks through whatever list was last shown. */
+    /** For back and next: walks through the saved headphones, in list order. */
     void step (int by);
+    bool canStep()                                      { return stepTarget (1) >= 0; }
     void search (const juce::String& s)                 { query.setText (s, false); fill(); }
     void showVersions (int row)                         { toggleVersions (row); }
+    /** Which version of this headphone was on when the list opened, -1 if it was another one. */
+    int activeVersion (int model) const                 { return processor.data->models[(size_t) model].name == currentName ? currentProfile : -1; }
 
 private:
     struct Row { int model, profile; };                 // profile -1 is the headphone itself
@@ -57,12 +60,14 @@ private:
     void rebuildRows();
     void choose (int row);
     void toggleVersions (int row);
+    int stepTarget (int by);                            // -1 if there is nowhere to go
 
     juce::TextEditor query;
     juce::ListBox list { {}, this };
     juce::OwnedArray<InkButton> tabs;
-    juce::String tab { "all" }, currentName;
-    std::vector<int> shown;
+    juce::String tab { "all" }, currentName, savedText;
+    std::vector<int> shown, savedModels;
+    int currentProfile = 0;
     std::vector<Row> rows;
     int openModel = -1;
 };
@@ -72,10 +77,11 @@ class SettingsPanel : public Panel
 public:
     explicit SettingsPanel (FlatCheckProcessor&);
     void style (const look::Theme&, juce::Colour) override;
-    void opened() override                              { refresh(); }
+    void opened() override                              { ask (false); refresh(); }
     void refresh();
     void resized() override;
     void paint (juce::Graphics&) override;
+    bool keyPressed (const juce::KeyPress&) override;
 
 private:
     struct Option
@@ -90,9 +96,12 @@ private:
     juce::String valueOf (const Option&) const;
     void choose (const Option&, int index);
 
+    void ask (bool);
+
     std::vector<Option> options;
     juce::OwnedArray<InkButton> buttons;
-    InkButton reset { "Reset everything" };
+    InkButton reset { "Reset everything" }, resetYes { "yes, reset" }, resetNo { "cancel" };
+    bool asking = false;
 };
 
 class ImportPanel : public Panel
@@ -115,7 +124,7 @@ private:
     void refresh();
 
     juce::TextEditor text;
-    InkButton use { "use this EQ" }, chooseFile { "choose a file" }, another { "import another" };
+    InkButton use { "use this EQ" }, chooseFile { "choose a file" }, another { "import another" }, bringBack;
     juce::OwnedArray<InkButton> targets;
     juce::String problem;
     bool asking = false;

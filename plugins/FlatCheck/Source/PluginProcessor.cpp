@@ -46,7 +46,14 @@ FlatCheckProcessor::FlatCheckProcessor()
 
     if (prefs->get ("keep", "yes") == "yes")
         if (const auto xml = juce::parseXML (prefs->get ("lastSetup", {})))
-            loadState (juce::ValueTree::fromXml (*xml));
+        {
+            // A new copy never starts bypassed or on a preview: both are easy to forget about.
+            // A saved project still gets its own, since the DAW loads that after this.
+            auto last = juce::ValueTree::fromXml (*xml);
+            for (auto* id : { "preview", "bypass" })
+                if (auto p = last.getChildWithProperty ("id", id); p.isValid()) p.setProperty ("value", 0.0f, nullptr);
+            loadState (last);
+        }
 
     startThread (juce::Thread::Priority::low);
 }
@@ -123,6 +130,29 @@ void FlatCheckProcessor::replaceEq (std::shared_ptr<LoadedEq> next)
     changed();
 }
 
+/** Call before putting something else in the place of an import. */
+void FlatCheckProcessor::keepImport()
+{
+    const juce::ScopedLock sl (stateLock);
+    if (eq == nullptr || ! eq->imported) return;
+    keptImport = eq;
+    keptTargetIndex = importTargetIndex;
+}
+
+void FlatCheckProcessor::bringBackImport()
+{
+    {
+        const juce::ScopedLock sl (stateLock);
+        if (keptImport == nullptr) return;
+        const auto back = std::exchange (keptImport, nullptr);
+        const int target = keptTargetIndex;
+        keepImport();                               // if another import is on, the two trade places
+        eq = back;
+        importTargetIndex = target;
+    }
+    changed();
+}
+
 void FlatCheckProcessor::chooseHeadphone (int model, int profile)
 {
     if (model < 0 || model >= (int) data->models.size()) return;
@@ -132,11 +162,12 @@ void FlatCheckProcessor::chooseHeadphone (int model, int profile)
 
     auto e = std::make_shared<LoadedEq>();
     e->name = m.name;
-    e->source = s.name + (s.rig.isEmpty() ? "" : ", " + s.rig);
+    e->source = s.fullName();
     e->isInEar = s.form == Form::inEar;
     e->bands = p.bands;
     e->target = data->targets[(size_t) p.target];
     e->harmanPair = p.harmanPair;
+    keepImport();
     replaceEq (e);
 }
 
@@ -165,6 +196,7 @@ juce::String FlatCheckProcessor::importEq (const juce::String& text, const juce:
     e->imported = true;
     e->bands = std::move (r.bands);
     e->target = targetForImport (target);
+    keepImport();
     { const juce::ScopedLock sl (stateLock); importTargetIndex = target; }
     replaceEq (e);
     return {};
@@ -188,11 +220,47 @@ void FlatCheckProcessor::resetEverything()
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
             setParam (r->paramID.toRawUTF8(), r->convertFrom0to1 (r->getDefaultValue()));
-    { const juce::ScopedLock sl (stateLock); mix = false; estimateBass = true; }
+    { const juce::ScopedLock sl (stateLock); mix = false; estimateBass = true; keptImport = nullptr; }
     replaceEq (nullptr);
 }
 
 //==============================================================================
+static juce::ValueTree treeFrom (const char* type, const LoadedEq& eq, int importTarget)
+{
+    juce::StringArray boosts;
+    for (auto b : eq.target.bassBoosts) boosts.add (juce::String (b));
+    juce::ValueTree e (type, { { "name", eq.name }, { "source", eq.source }, { "imported", eq.imported }, { "inEar", eq.isInEar },
+                               { "target", eq.target.name }, { "boosts", boosts.joinIntoString (" ") },
+                               { "harman", eq.harmanPair > 0 }, { "importTarget", importTarget } });
+    for (auto& b : eq.bands)
+        e.appendChild ({ "BAND", { { "type", (int) b.type }, { "freq", b.freq }, { "gain", b.gain }, { "q", b.q } } }, nullptr);
+    return e;
+}
+
+static std::shared_ptr<LoadedEq> eqFrom (const juce::ValueTree& e, const HeadphoneData& data, int& importTarget)
+{
+    if (! e.isValid()) return {};
+    auto eq = std::make_shared<LoadedEq>();
+    eq->name = e["name"].toString();
+    eq->source = e["source"].toString();
+    eq->imported = e["imported"];
+    eq->isInEar = e["inEar"];
+    eq->target.name = e["target"].toString();
+    for (auto& b : juce::StringArray::fromTokens (e["boosts"].toString(), false))
+        eq->target.bassBoosts.push_back (juce::jlimit (-20.0, 20.0, b.getDoubleValue()));
+    if (e["harman"])
+        for (int i = 0; i < data.numHarmanPairs(); ++i)
+            if (data.curves[(size_t) i].name == eq->target.name) eq->harmanPair = i + 1;
+    importTarget = juce::jlimit (0, 3, (int) e["importTarget"]);
+    for (const auto& b : e)
+    {
+        Band band { (BandType) juce::jlimit (0, 2, (int) b["type"]), b["freq"], b["gain"], b["q"] };
+        if (band.freq > 0 && band.freq <= 22000 && std::abs (band.gain) <= 60 && band.q > 0.01 && eq->bands.size() < 500)
+            eq->bands.push_back (band);
+    }
+    return eq;
+}
+
 juce::ValueTree FlatCheckProcessor::saveState()
 {
     auto state = apvts.copyState();
@@ -203,17 +271,8 @@ juce::ValueTree FlatCheckProcessor::saveState()
     for (int i = state.getNumChildren(); --i >= 0;)
         if (! state.getChild (i).hasProperty ("id")) state.removeChild (i, nullptr);
 
-    if (eq != nullptr)
-    {
-        juce::StringArray boosts;
-        for (auto b : eq->target.bassBoosts) boosts.add (juce::String (b));
-        juce::ValueTree e ("EQ", { { "name", eq->name }, { "source", eq->source }, { "imported", eq->imported }, { "inEar", eq->isInEar },
-                                   { "target", eq->target.name }, { "boosts", boosts.joinIntoString (" ") },
-                                   { "harman", eq->harmanPair > 0 }, { "importTarget", importTargetIndex } });
-        for (auto& b : eq->bands)
-            e.appendChild ({ "BAND", { { "type", (int) b.type }, { "freq", b.freq }, { "gain", b.gain }, { "q", b.q } } }, nullptr);
-        state.appendChild (e, nullptr);
-    }
+    if (eq != nullptr) state.appendChild (treeFrom ("EQ", *eq, importTargetIndex), nullptr);
+    if (keptImport != nullptr) state.appendChild (treeFrom ("KEPT", *keptImport, keptTargetIndex), nullptr);
     return state;
 }
 
@@ -221,35 +280,17 @@ void FlatCheckProcessor::loadState (juce::ValueTree state)
 {
     if (! state.hasType (apvts.state.getType())) return;
 
-    std::shared_ptr<LoadedEq> next;
-    int importIndex = 0;
-    if (const auto e = state.getChildWithName ("EQ"); e.isValid())
-    {
-        next = std::make_shared<LoadedEq>();
-        next->name = e["name"].toString();
-        next->source = e["source"].toString();
-        next->imported = e["imported"];
-        next->isInEar = e["inEar"];
-        next->target.name = e["target"].toString();
-        for (auto& b : juce::StringArray::fromTokens (e["boosts"].toString(), false))
-            next->target.bassBoosts.push_back (juce::jlimit (-20.0, 20.0, b.getDoubleValue()));
-        if (e["harman"])
-            for (int i = 0; i < data->numHarmanPairs(); ++i)
-                if (data->curves[(size_t) i].name == next->target.name) next->harmanPair = i + 1;
-        importIndex = juce::jlimit (0, 3, (int) e["importTarget"]);
-        for (const auto& b : e)
-        {
-            Band band { (BandType) juce::jlimit (0, 2, (int) b["type"]), b["freq"], b["gain"], b["q"] };
-            if (band.freq > 0 && band.freq <= 22000 && std::abs (band.gain) <= 60 && band.q > 0.01 && next->bands.size() < 500)
-                next->bands.push_back (band);
-        }
-    }
+    int importIndex = 0, keptIndex = 0;
+    const auto next = eqFrom (state.getChildWithName ("EQ"), *data, importIndex);
+    const auto kept = eqFrom (state.getChildWithName ("KEPT"), *data, keptIndex);
 
     apvts.replaceState (state);
     {
         const juce::ScopedLock sl (stateLock);
         eq = next;
         importTargetIndex = importIndex;
+        keptImport = kept;
+        keptTargetIndex = keptIndex;
         mix = state.getProperty ("mix", false);
         estimateBass = state.getProperty ("estimateBass", true);
     }

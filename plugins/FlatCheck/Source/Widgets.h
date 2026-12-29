@@ -51,7 +51,7 @@ public:
         else
         {
             if (on) { g.setColour (accent); g.fillPath (look::patch (r)); }
-            look::text (g, getButtonText(), r, on ? look::ink : theme.fg, size, heavy || on,
+            look::text (g, getButtonText(), r, on ? look::ink : theme.fg.withMultipliedAlpha (isEnabled() ? 1.0f : .35f), size, heavy || on,
                         isPatch ? juce::Justification::centred : juce::Justification::centredLeft);
         }
         focus.paint (g, *this, theme.fg);

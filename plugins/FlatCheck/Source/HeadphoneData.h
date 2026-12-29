@@ -29,7 +29,12 @@ struct Curve
     double db (double freq) const;
 };
 
-struct Source   { juce::String name, rig; Form form; };
+struct Source
+{
+    juce::String name, rig;
+    Form form;
+    juce::String fullName() const   { return rig.isEmpty() ? name : name + ", " + rig; }
+};
 
 struct Profile
 {

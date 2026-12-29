@@ -84,6 +84,17 @@ void PickPanel::opened()
 {
     const auto s = processor.snapshot();
     currentName = s.eq != nullptr && ! s.eq->imported ? s.eq->name : juce::String();
+    currentProfile = 0;
+    if (const int m = processor.data->find (currentName); m >= 0)
+    {
+        const auto& all = processor.data->models[(size_t) m].profiles;
+        // Compare the EQ too: one headphone has two versions from the same person. The source
+        // alone is good enough if a later headphone list changes the numbers.
+        for (const bool exact : { false, true })
+            for (int i = (int) all.size(); --i >= 0;)
+                if (processor.data->sources[(size_t) all[(size_t) i].source].fullName() == s.eq->source && (! exact || all[(size_t) i].bands == s.eq->bands))
+                    currentProfile = i;
+    }
     fill();
 }
 
@@ -151,18 +162,21 @@ void PickPanel::paintListBoxItem (int row, juce::Graphics& g, int, int h, bool s
     if (! juce::isPositiveAndBelow (row, rows.size())) return;
     const auto& r = rows[(size_t) row];
     const auto& m = processor.data->models[(size_t) r.model];
-    const auto& p = m.profiles[(size_t) std::max (0, r.profile)];
+    const int activeProfile = activeVersion (r.model);
+    const bool now = activeProfile >= 0;
+    // The headphone itself shows the version that is on, or else the recommended one.
+    const auto& p = m.profiles[(size_t) (r.profile >= 0 ? r.profile : now ? activeProfile : 0)];
     const auto& s = processor.data->sources[(size_t) p.source];
     const float high = (float) h - 1.5f;
 
     if (r.profile >= 0)
     {
-        look::text (g, s.name + (s.rig.isEmpty() ? "" : ", " + s.rig), { 26, 0, 380, high }, theme.fg, 14);
+        const bool active = r.profile == activeProfile;
+        look::text (g, s.fullName() + (active ? " (on now)" : ""), { 26, 0, 380, high }, theme.fg, 14, active);
         look::text (g, r.profile == 0 ? "recommended" : flat::formName (s.form), { 416, 0, 188, high }, theme.soft, 13, false, juce::Justification::centredRight);
     }
     else
     {
-        const bool now = m.name == currentName;
         const auto about = flat::formName (s.form) + ", " + s.name;
         const float aboutWidth = look::textWidth (about, 13) + 4;
         look::text (g, m.name + (now ? " (on now)" : ""), { 0, 0, (float) nameEnd - aboutWidth - 16, high }, theme.fg, 16, now);
@@ -237,15 +251,30 @@ bool PickPanel::keyPressed (const juce::KeyPress& k)
     return Panel::keyPressed (k);
 }
 
+int PickPanel::stepTarget (int by)
+{
+    if (const auto text = processor.prefs->get ("saved", {}); text != savedText)
+    {
+        savedText = text;
+        savedModels.clear();
+        for (auto& name : processor.prefs->savedHeadphones())
+            if (const int m = processor.data->find (name); m >= 0) savedModels.push_back (m);
+        std::sort (savedModels.begin(), savedModels.end());
+    }
+    const int n = (int) savedModels.size();
+    if (n == 0) return -1;
+
+    const auto eq = processor.currentEq();
+    int at = -1;                                        // an import is never one of them, whatever its name
+    for (int i = 0; eq != nullptr && ! eq->imported && i < n; ++i)
+        if (processor.data->models[(size_t) savedModels[(size_t) i]].name == eq->name) at = i;
+    if (at >= 0 && n == 1) return -1;
+    return savedModels[(size_t) (at < 0 ? (by > 0 ? 0 : n - 1) : (at + by + n) % n)];
+}
+
 void PickPanel::step (int by)
 {
-    const auto everything = shown.empty() ? processor.data->search ({}) : shown;
-    const auto s = processor.snapshot();
-    const int now = s.eq != nullptr ? processor.data->find (s.eq->name) : -1;
-    const auto at = std::find (everything.begin(), everything.end(), now);
-    const int n = (int) everything.size();
-    const int i = at == everything.end() ? (by > 0 ? 0 : n - 1) : ((int) (at - everything.begin()) + by + n) % n;
-    processor.chooseHeadphone (everything[(size_t) i]);
+    if (const int m = stepTarget (by); m >= 0) processor.chooseHeadphone (m);
 }
 
 //==============================================================================
@@ -279,20 +308,44 @@ SettingsPanel::SettingsPanel (FlatCheckProcessor& p) : Panel (p)
         g.fillRect (r.getX(), r.getCentreY() + 10, r.getWidth() - 2, 1.5f);
     };
     reset.heavy = true;
-    reset.onClick = [this]
+    reset.onClick = [this] { ask (true); };
+    resetNo.onClick = [this] { ask (false); };
+    resetYes.onClick = [this]
     {
         processor.resetEverything();
         for (auto& o : options) if (! o.isSound) processor.prefs->set (o.key, o.fallback);
+        ask (false);
         refresh();
     };
+    resetYes.isPatch = resetNo.isPatch = true;
+    resetYes.setToggleState (true, juce::dontSendNotification);
+    resetYes.setTitle ("Yes, reset everything");
+    resetNo.setTitle ("Cancel, reset nothing");
     addAndMakeVisible (reset);
+    addChildComponent (resetYes);
+    addChildComponent (resetNo);
+}
+
+void SettingsPanel::ask (bool on)
+{
+    const bool hadFocus = reset.hasKeyboardFocus (false) || resetYes.hasKeyboardFocus (false) || resetNo.hasKeyboardFocus (false);
+    asking = on;
+    reset.setVisible (! on); resetYes.setVisible (on); resetNo.setVisible (on);
+    if (hadFocus) (on ? resetNo : reset).grabKeyboardFocus();
+    repaint();
+}
+
+bool SettingsPanel::keyPressed (const juce::KeyPress& k)
+{
+    if (asking && k == juce::KeyPress::escapeKey) { ask (false); return true; }
+    return Panel::keyPressed (k);
 }
 
 void SettingsPanel::style (const look::Theme& t, juce::Colour a)
 {
     Panel::style (t, a);
     for (auto* b : buttons) b->style (t, a);
-    reset.style (t, a);
+    for (auto* b : { &reset, &resetYes, &resetNo }) b->style (t, a);
 }
 
 juce::String SettingsPanel::valueOf (const Option& o) const
@@ -336,6 +389,8 @@ void SettingsPanel::resized()
         }
     }
     reset.setBounds (22, 404, reset.idealWidth(), 40);
+    resetYes.setBounds (22, 464, resetYes.idealWidth(), 32);
+    resetNo.setBounds (resetYes.getRight() + 8, 464, resetNo.idealWidth(), 32);
 }
 
 void SettingsPanel::paint (juce::Graphics& g)
@@ -357,6 +412,11 @@ void SettingsPanel::paint (juce::Graphics& g)
         g.setFont (look::font (13));
         g.drawFittedText (s, juce::Rectangle<float> (x, y, w, h).toNearestInt(), juce::Justification::topLeft, 6, 1.0f);
     };
+    if (asking)
+    {
+        look::text (g, "Reset everything?", { 22, 408, 361, 24 }, theme.fg, 16, true);
+        look::text (g, "Clears your EQ and every setting. Saved headphones stay.", { 22, 434, 361, 22 }, theme.soft, 13);
+    }
     if (processor.param ("exportOff") > .5f)
         lines ("Real-time exports can't be detected. For those, hit Bypass by hand before you export.", 437, 281, 361, 38);
     lines ("Headphone list from AutoEq by Jaakko Pasanen, MIT license. Based on Earware by Aila Scott, GPL 3.0. "
@@ -381,6 +441,9 @@ ImportPanel::ImportPanel (FlatCheckProcessor& p) : Panel (p)
     use.setToggleState (true, juce::dontSendNotification);
     use.onClick = [this] { load (text.getText(), "Imported EQ"); };
     another.onClick = [this] { asking = false; problem.clear(); refresh(); };
+    bringBack.isPatch = true;
+    bringBack.onClick = [this] { processor.bringBackImport(); if (onClose) onClose(); };
+    addChildComponent (bringBack);
     chooseFile.onClick = [this]
     {
         chooser = std::make_unique<juce::FileChooser> ("Choose an EQ file", juce::File(), "*.txt");
@@ -404,7 +467,7 @@ ImportPanel::ImportPanel (FlatCheckProcessor& p) : Panel (p)
 void ImportPanel::style (const look::Theme& t, juce::Colour a)
 {
     Panel::style (t, a);
-    for (auto* b : { &use, &chooseFile, &another }) b->style (t, a);
+    for (auto* b : { &use, &chooseFile, &another, &bringBack }) b->style (t, a);
     for (auto* b : targets) b->style (t, a);
     styleEditor (text, t, a, {});
 }
@@ -422,6 +485,8 @@ void ImportPanel::resized()
     text.setBounds (22, 108, 776, problem.isEmpty() ? 430 : 410);
     use.setBounds (22, 550, use.idealWidth(), 32);
     chooseFile.setBounds (use.getRight() + 14, 550, chooseFile.idealWidth(), 32);
+    const int left = chooseFile.getRight() + 14;
+    bringBack.setBounds (left, 550, std::min (798 - left, bringBack.idealWidth()), 32);
     int x = 22;
     for (auto* b : targets) { b->setBounds (x, 142, b->idealWidth(), 32); x += b->getWidth() + 8; }
     another.setBounds (12, 250, another.idealWidth(), 32);
@@ -429,6 +494,9 @@ void ImportPanel::resized()
 
 void ImportPanel::refresh()
 {
+    const auto kept = processor.replacedImport();
+    if (kept != nullptr) bringBack.setButtonText ("bring back " + kept->name);
+    bringBack.setVisible (kept != nullptr && ! asking);
     resized();
     text.setVisible (! asking); use.setVisible (! asking); chooseFile.setVisible (! asking);
     another.setVisible (asking);
