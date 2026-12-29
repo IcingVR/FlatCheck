@@ -2,6 +2,7 @@
 #include <complex>
 #include <cstdlib>
 #include <new>
+#include <thread>
 
 using namespace flat;
 
@@ -372,6 +373,63 @@ struct SoundTests : juce::UnitTest
             expect (q.snapshot().eq != nullptr);
         }
 
+        beginTest ("Rough handling: mono, odd buffers, new sample rates, changes from another thread");
+        {
+            FlatCheckProcessor q;
+            q.resetEverything();
+            juce::AudioProcessor::BusesLayout mono;
+            mono.inputBuses.add (juce::AudioChannelSet::mono());
+            mono.outputBuses.add (juce::AudioChannelSet::mono());
+            expect (q.setBusesLayout (mono));
+            q.chooseHeadphone (aria);
+            juce::MidiBuffer midi;
+            bool finite = true;
+            float loudest = 0;
+            const auto run = [&] (int channels, int samples)
+            {
+                juce::AudioBuffer<float> b (channels, samples);
+                for (int c = 0; c < channels; ++c) for (int i = 0; i < samples; ++i) b.setSample (c, i, (float) std::sin (i * 0.05));
+                watching = true;
+                q.processBlock (b, midi);
+                watching = false;
+                for (int c = 0; c < channels; ++c) for (int i = 0; i < samples; ++i) { finite = finite && std::isfinite (b.getSample (c, i)); loudest = std::max (loudest, std::abs (b.getSample (c, i))); }
+            };
+            q.prepareToPlay (48000, 64);
+            for (int n : { 0, 1, 2, 127, 128, 129, 5000, 20000 }) run (1, n);
+
+            juce::AudioProcessor::BusesLayout stereo;
+            stereo.inputBuses.add (juce::AudioChannelSet::stereo());
+            stereo.outputBuses.add (juce::AudioChannelSet::stereo());
+            expect (q.setBusesLayout (stereo));
+
+            std::atomic<bool> stop { false };
+            std::thread other ([&]
+            {
+                juce::Random r (2);
+                while (! stop)
+                {
+                    q.setParam ("amount", (float) r.nextInt (101));
+                    q.setParam ("phase", (float) r.nextInt (2));
+                    q.setParam ("bypass", (float) r.nextInt (2));
+                    if (r.nextInt (3) == 0) q.chooseHeadphone (r.nextInt (6000));
+                    q.setMix (r.nextBool());
+                    juce::MemoryBlock state;
+                    q.getStateInformation (state);
+                    if (r.nextInt (10) == 0) q.setStateInformation (state.getData(), (int) state.getSize());
+                    juce::Thread::sleep (3);
+                }
+            });
+            for (double rate : { 44100.0, 192000.0, 48000.0, 96000.0 })
+            {
+                q.prepareToPlay (rate, 256);
+                const auto end = juce::Time::getMillisecondCounter() + 1000;
+                while (juce::Time::getMillisecondCounter() < end) { run (2, 256); juce::Thread::sleep (1); }
+            }
+            stop = true;
+            other.join();
+            logMessage ("  " + juce::String (q.filtersBuilt.load()) + " filters built and swapped, loudest sample " + juce::String (loudest, 2));
+            expect (finite && loudest < 8 && q.filtersBuilt.load() > 20);
+        }
         beginTest ("The audio thread allocates nothing");
         expectEquals (allocations.load(), 0);
     }

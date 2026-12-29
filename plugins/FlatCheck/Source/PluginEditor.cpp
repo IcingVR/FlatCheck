@@ -299,9 +299,10 @@ FlatCheckEditor::FlatCheckEditor (FlatCheckProcessor& p)
     : AudioProcessorEditor (p), main (p), processor (p),
       screen (this, [this] (double now)
       {
-          // In step with the screen, at most 60 times a second. A 144 Hz screen lands on 72 / 48,
-          // so allow a little early rather than skipping to half speed.
-          if (now - last < 1.0 / 60.0 - 0.0035) return;
+          // In step with the screen, 60 times a second at most. Keeping a schedule, instead of
+          // waiting 1/60 s after each frame, averages 60 on 75, 144 or 165 Hz screens too.
+          if (now < due - 0.002) return;
+          due = std::max (due + 1.0 / 60.0, now);
           main.frame (juce::jlimit (0.0, 0.25, now - last));
           last = now;
       })

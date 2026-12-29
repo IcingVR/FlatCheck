@@ -75,7 +75,7 @@ private:
     void applySizeSetting();
     FlatCheckProcessor& processor;
     juce::VBlankAttachment screen;
-    double last = 0;
+    double last = 0, due = 0;
     juce::String sizeShown;
     bool sizing = false;
 };
