@@ -37,6 +37,33 @@ jobs:
           name: FlatCheck-Windows
           path: build/plugins/FlatCheck/FlatCheck_artefacts/Release/VST3
           if-no-files-found: error
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\windows.iss
+          exit $LASTEXITCODE
+      - name: Try the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem dist/*-Setup.exe).FullName
+          $built = 'build/plugins/FlatCheck/FlatCheck_artefacts/Release/VST3/FlatCheck.vst3/Contents/x86_64-win/FlatCheck.vst3'
+          $bundle = "$env:CommonProgramFiles\VST3\FlatCheck.vst3"
+          # Twice: a fresh install, then one over the top like an update.
+          foreach ($i in 1, 2) {
+            $p = Start-Process $setup -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+            if ($p.ExitCode) { throw "Setup returned $($p.ExitCode)" }
+          }
+          if ((Get-FileHash "$bundle\Contents\x86_64-win\FlatCheck.vst3").Hash -ne (Get-FileHash $built).Hash) { throw 'Installed plugin differs from the built one' }
+          $p = Start-Process "$env:ProgramFiles\FlatCheck\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { throw "Uninstall returned $($p.ExitCode)" }
+          if (Test-Path $bundle) { throw 'Uninstall left the plugin behind' }
+          'Installs, updates and uninstalls cleanly.'
+      - uses: actions/upload-artifact@v5
+        with:
+          name: FlatCheck-Windows-Installer
+          path: dist
+          if-no-files-found: error
 
   macos:
     name: macOS (VST3 and AU)
@@ -66,9 +93,16 @@ jobs:
           cp -R build/plugins/FlatCheck/FlatCheck_artefacts/Release/AU/FlatCheck.component ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar || true
           auval -v aufx Fchk Flck
+      - name: Make the installer
+        run: bash installer/macos.sh
+      - name: Try the installer
+        run: |
+          sudo installer -pkg dist/FlatCheck-*-macOS.pkg -target /
+          diff -r build/plugins/FlatCheck/FlatCheck_artefacts/Release/VST3/FlatCheck.vst3 /Library/Audio/Plug-Ins/VST3/FlatCheck.vst3
+          diff -r build/plugins/FlatCheck/FlatCheck_artefacts/Release/AU/FlatCheck.component /Library/Audio/Plug-Ins/Components/FlatCheck.component
       - name: Package
         run: |
-          mkdir dist
+          mkdir -p dist
           ditto -c -k --keepParent build/plugins/FlatCheck/FlatCheck_artefacts/Release/VST3/FlatCheck.vst3 dist/FlatCheck-VST3.zip
           ditto -c -k --keepParent build/plugins/FlatCheck/FlatCheck_artefacts/Release/AU/FlatCheck.component dist/FlatCheck-AU.zip
       - uses: actions/upload-artifact@v5

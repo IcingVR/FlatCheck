@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
 project(FlatCheck VERSION 0.1.0 LANGUAGES C CXX)
+
+# Build Microsoft's C++ runtime in, so the plugin loads on PCs that don't have it installed.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

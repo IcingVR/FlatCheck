@@ -22,10 +22,19 @@ FlatCheck is a fork of [Earware](https://github.com/AilaScott/Earware) by Aila S
 
 ## Install
 
-Copy `FlatCheck.vst3` to `C:\Program Files\Common Files\VST3` (Windows) or
-`~/Library/Audio/Plug-Ins/VST3` (macOS). The AU goes in
-`~/Library/Audio/Plug-Ins/Components`. Then rescan plugins in your DAW.
+**Windows:** close your DAW and run `FlatCheck-<version>-Windows-Setup.exe`. It puts the
+plugin in `C:\Program Files\Common Files\VST3`. Remove it from Windows' installed apps list.
 
+**macOS:** close your DAW and open `FlatCheck-<version>-macOS.pkg`. It installs the VST3 and
+the AU for every user.
+
+The installers aren't signed, so Windows SmartScreen and macOS will warn about an unknown
+developer. Then rescan plugins in your DAW.
+
+To install by hand instead, copy `FlatCheck.vst3` to `C:\Program Files\Common Files\VST3`
+or `/Library/Audio/Plug-Ins/VST3`. The AU goes in `/Library/Audio/Plug-Ins/Components`.
+
+The installer scripts are in [installer](installer/).
 ## Build
 
 Needs CMake 3.22 or newer and a C++20 compiler (Visual Studio 2022 or Xcode).
