@@ -468,8 +468,4 @@ void FlatCheckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     while (peak > old && ! outputPeak.compare_exchange_weak (old, peak)) {}
 }
 
-#if ! FLATCHECK_HAS_EDITOR
-juce::AudioProcessorEditor* FlatCheckProcessor::createEditor()  { return new juce::GenericAudioProcessorEditor (*this); }
-#endif
-
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()        { return new FlatCheckProcessor(); }
