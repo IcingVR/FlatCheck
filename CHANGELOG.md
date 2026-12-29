@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (not released yet)
+## 0.2.0
 
 **Levels**
 - Two meters, Mix in and Monitor out, on one scale up to +6 dBFS: left and right apart, a maximum and an "over" mark that stay until you clear them.

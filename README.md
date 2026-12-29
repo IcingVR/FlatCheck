@@ -21,6 +21,9 @@ nudges yours closer to neutral, so you can judge the song and not the headphones
   <img src="docs/readme/steps-dark.png" alt="1. Pick: find your headphones in the list. 2. Mix: make decisions on a more neutral sound. 3. Export: it steps out of the way, so your file stays clean.">
 </picture>
 
+**New in 0.2.0:** meters for what goes in and what comes out, a true bypass, and a Mix you can change.
+[See everything that's new](CHANGELOG.md).
+
 > [!NOTE]
 > **FlatCheck is brand new, so these are test versions.** Before you trust it with a real song, export
 > a short clip with it on and one with it removed, and check that they match. If your DAW exports in

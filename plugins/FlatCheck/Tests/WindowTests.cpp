@@ -100,7 +100,7 @@ struct WindowTests : juce::UnitTest
             const juce::String t (theme);
             p.setParam ("bypass", 0); p.setParam ("preview", 0); p.setMix (false);
             m.closePanels();
-            p.mixIn.clear(); p.monitorOut.clear();
+            p.mixIn.clear(); p.monitorOut.clear(); m.frame (20);        // let the bars fall first
             picture (t + "-main");
             m.graph.point ({ 300, 150 }); save (shot (m), t + "-hover"); m.graph.point ({ -1, -1 });
             p.setMix (true); p.prefs->set ("why", "yes"); picture (t + "-mix");
