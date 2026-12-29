@@ -90,7 +90,27 @@ Settings FlatCheckProcessor::readSettings() const
 FlatCheckProcessor::Snapshot FlatCheckProcessor::snapshot()
 {
     const juce::ScopedLock sl (stateLock);
-    return { eq, readSettings(), param ("bypass") > 0.5f };
+    Snapshot s { eq, readSettings(), 0, param ("bypass") > 0.5f };
+    if (mix)
+    {
+        const double normal = SoundCurve (eq, s.settings, *data).loudnessDb();
+        s.settings.mix = true;
+        s.settings.estimateBass = estimateBass;
+        s.match = std::min (0.0, normal - SoundCurve (eq, s.settings, *data).loudnessDb());
+    }
+    return s;
+}
+
+void FlatCheckProcessor::setMix (bool on)
+{
+    { const juce::ScopedLock sl (stateLock); mix = on; }
+    changed();
+}
+
+void FlatCheckProcessor::setEstimateBass (bool on)
+{
+    { const juce::ScopedLock sl (stateLock); estimateBass = on; }
+    changed();
 }
 
 //==============================================================================
@@ -168,6 +188,7 @@ void FlatCheckProcessor::resetEverything()
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
             setParam (r->paramID.toRawUTF8(), r->convertFrom0to1 (r->getDefaultValue()));
+    { const juce::ScopedLock sl (stateLock); mix = false; estimateBass = true; }
     replaceEq (nullptr);
 }
 
@@ -177,6 +198,8 @@ juce::ValueTree FlatCheckProcessor::saveState()
     auto state = apvts.copyState();
     const juce::ScopedLock sl (stateLock);
     state.setProperty ("format", 1, nullptr);
+    state.setProperty ("mix", mix, nullptr);
+    state.setProperty ("estimateBass", estimateBass, nullptr);
     for (int i = state.getNumChildren(); --i >= 0;)
         if (! state.getChild (i).hasProperty ("id")) state.removeChild (i, nullptr);
 
@@ -227,6 +250,8 @@ void FlatCheckProcessor::loadState (juce::ValueTree state)
         const juce::ScopedLock sl (stateLock);
         eq = next;
         importTargetIndex = importIndex;
+        mix = state.getProperty ("mix", false);
+        estimateBass = state.getProperty ("estimateBass", true);
     }
     changed();
 }
@@ -254,11 +279,11 @@ void FlatCheckProcessor::rememberSetup()
 FlatCheckProcessor::FilterPtr FlatCheckProcessor::makeFilter (const Snapshot& s, double sampleRate) const
 {
     const SoundCurve curve (s.eq, s.settings, *data);
-    auto f = std::make_unique<Filter> (makeImpulse (curve, curve.preampDb(), s.settings.phase, sampleRate), sampleRate);
+    auto f = std::make_unique<Filter> (makeImpulse (curve, curve.preampDb() + s.match, s.settings.phase, sampleRate), sampleRate);
     f->latency = s.settings.phase == Phase::linear ? linearLength (sampleRate) / 2 : 0;
     f->width = (float) curve.width();
     // Bypass plays the untouched sound turned down to the same loudness. Never up.
-    f->bypassGain = juce::Decibels::decibelsToGain ((float) std::min (0.0, curve.loudnessDb()));
+    f->bypassGain = juce::Decibels::decibelsToGain ((float) std::min (0.0, curve.loudnessDb() + s.match));
     return f;
 }
 

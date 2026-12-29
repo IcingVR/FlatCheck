@@ -395,6 +395,196 @@ struct SoundTests : juce::UnitTest
 static SoundTests soundTests;
 
 //==============================================================================
+struct MixTests : juce::UnitTest
+{
+    MixTests() : juce::UnitTest ("Mix", "mix") {}
+
+    static double average (const std::vector<Band>& b, double low, double high)
+    {
+        double sum = 0;
+        for (int i = 0; i < 200; ++i) sum += referenceDb (b, low * std::pow (high / low, (i + 0.5) / 200));
+        return sum / 200;
+    }
+
+    /** The formula from the brief, written out again on its own. */
+    static double wanted (const LoadedEq& e, double f, bool estimate = true)
+    {
+        const double M = average (e.bands, 500, 2000);
+        std::vector<Band> T;
+        for (auto g : e.target.bassBoosts) T.push_back ({ BandType::lowShelf, 105, g / 2, 0.7 });
+        if (! e.target.isKnown() && estimate)
+            T.push_back ({ BandType::lowShelf, 105, juce::jlimit (0.0, 3.0, (average (e.bands, 20, 80) - average (e.bands, 200, 500)) / 2), 0.7 });
+        const double x = juce::jlimit (0.0, 1.0, std::log (f / 6000) / std::log (8000.0 / 6000));
+        return (1 - 0.5 * x * x * (3 - 2 * x)) * (referenceDb (e.bands, f) - M) - referenceDb (T, f);
+    }
+
+    void check (FlatCheckProcessor& p, const juce::String& what, bool estimate = true)
+    {
+        const auto s = p.snapshot();
+        const Measured m (p, 48000);
+        double worst = 0;
+        for (int i = 0; i <= 60; ++i)
+        {
+            const double f = 20 * std::pow (1000.0, i / 60.0);
+            worst = std::max (worst, std::abs (m.db (f) - preamp (p) - s.match - wanted (*s.eq, f, estimate)));
+        }
+        logMessage ("  " + what + ": " + s.eq->name + ", boost " + juce::String (s.eq->target.totalBoost()) + " dB, off by " + dB (worst));
+        expect (worst < 0.1, what);
+    }
+
+    void runTest() override
+    {
+        FlatCheckProcessor p;
+        p.resetEverything();
+        int m = 0;
+        const auto pick = [&] (auto test, int skip = 0) { const int k = profileWhere (p, m, test, skip); expect (k >= 0); p.chooseHeadphone (m, k); };
+
+        beginTest ("Truthear Gate, oratory1990, hits the numbers in the brief");
+        {
+            const int gate = p.data->find ("Truthear Gate");
+            int k = -1;
+            for (size_t i = 0; i < p.data->models[(size_t) gate].profiles.size(); ++i)
+                if (p.data->sources[(size_t) p.data->models[(size_t) gate].profiles[i].source].name == "oratory1990") k = (int) i;
+            expect (k >= 0);
+            p.chooseHeadphone (gate, k);
+            p.setMix (true);
+            const Measured measured (p, 48000);
+            juce::String line;
+            for (auto [f, want] : std::initializer_list<std::pair<double, double>> { { 30, -3.8 }, { 60, -3.0 }, { 100, -2.2 }, { 200, -1.4 }, { 1000, 0.1 }, { 3000, -0.5 }, { 8000, 1.9 }, { 10000, 1.9 } })
+            {
+                const double got = measured.db (f) - preamp (p) - p.snapshot().match;
+                expectWithinAbsoluteError (got, want, 0.2, juce::String (f) + " Hz");
+                line << "  " << f << " Hz " << juce::String (got, 2);
+            }
+            logMessage (line);
+        }
+
+        beginTest ("Every kind of headphone, always from its original EQ");
+        pick ([] (auto&, auto& s, auto& t) { return s.form == Form::inEar && t.totalBoost() == 8; }, 40);           check (p, "in-ear");
+        pick ([] (auto&, auto& s, auto& t) { return s.form == Form::overEar && t.totalBoost() == 6; }, 90);         check (p, "over-ear");
+        pick ([] (auto&, auto& s, auto& t) { return s.form == Form::overEar && t.bassBoosts.size() == 2; });        check (p, "over-ear, two-part boost");
+        pick ([] (auto&, auto& s, auto& t) { return s.form == Form::earbud && t.totalBoost() == 8; });              check (p, "earbud with a boost");
+        pick ([] (auto&, auto& s, auto& t) { return s.form == Form::earbud && t.isKnown() && t.totalBoost() == 0; }); check (p, "earbud without a boost");
+        pick ([] (auto&, auto&, auto& t) { return ! t.isKnown(); });                                                check (p, "built-in, unknown target");
+        for (auto* text : { "Filter 1: ON LSC Fc 105 Hz Gain 4 dB Q 0.7\nFilter 2: ON PK Fc 3000 Hz Gain -5 dB Q 1", "Filter 1: ON LSC Fc 105 Hz Gain 12 dB Q 0.7", "Filter 1: ON LSC Fc 105 Hz Gain -9 dB Q 0.7" })
+        {
+            p.importEq (text, "import");
+            check (p, "import, estimated bass");
+            p.setEstimateBass (false);
+            check (p, "import, estimate off", false);
+            p.setEstimateBass (true);
+        }
+
+        beginTest ("Amount and Aim for keep their values and don't matter while Mix is on");
+        {
+            p.chooseHeadphone (p.data->find ("AKG K371"));
+            p.setParam ("amount", 35); p.setParam ("aim", 3);
+            check (p, "with Amount at 35%");
+            expectEquals (p.param ("amount"), 35.0f);
+            expectEquals (p.param ("aim"), 3.0f);
+            p.setParam ("bass", 3); p.setParam ("preview", 2);
+            const auto s = p.snapshot();
+            const Measured measured (p, 48000);
+            const double extra = measured.db (50) - preamp (p) - s.match - wanted (*s.eq, 50);
+            expectWithinAbsoluteError (extra, referenceDb ({ { BandType::lowShelf, 150, 3, 0.6 } }, 50) + SoundCurve::previewDb (Preview::car, 50), 0.05, "bass and previews still work");
+            double top = -99;
+            for (int i = 0; i <= 2000; ++i) top = std::max (top, measured.db (10 * std::pow (2000.0, i / 2000.0)));
+            expectWithinAbsoluteError (top, s.match, 0.02, "preamp comes from the final curve");
+        }
+
+        beginTest ("Off brings back exactly the sound of a plugin that never had it on");
+        {
+            Rec in { std::vector<float> (30000), std::vector<float> (30000) };
+            juce::Random r (4);
+            for (auto& c : in) for (auto& v : c) v = r.nextFloat() - 0.5f;
+            FlatCheckProcessor never;
+            never.resetEverything();
+            for (auto* q : { &p, &never })
+            {
+                q->chooseHeadphone (q->data->find ("Sennheiser HD 600"));
+                q->setParam ("amount", 72); q->setParam ("aim", 2); q->setParam ("bass", 2); q->setParam ("preview", 0);
+            }
+            p.setMix (false);
+            for (auto* q : { &p, &never }) q->prepareToPlay (48000, 512);
+            expect (play (p, in) == play (never, in));
+            expectEquals (p.snapshot().match, 0.0);
+        }
+
+        beginTest ("Saved with the project, and old projects open with it off");
+        {
+            p.setMix (true); p.setEstimateBass (false);
+            juce::MemoryBlock state;
+            p.getStateInformation (state);
+            FlatCheckProcessor q;
+            q.setStateInformation (state.getData(), (int) state.getSize());
+            expect (q.snapshot().settings.mix && ! q.snapshot().settings.estimateBass);
+            q.setMix (false);
+            expectEquals (q.param ("amount"), 72.0f);
+            p.setEstimateBass (true);
+        }
+
+        beginTest ("Switching it makes no clicks");
+        {
+            p.setParam ("bass", 0);
+            p.prepareToPlay (48000, 512);
+            Rec in { std::vector<float> (240000), std::vector<float> (240000) };
+            for (size_t i = 0; i < in[0].size(); ++i) in[0][i] = in[1][i] = 0.5f * (float) std::sin (2 * pi * 100 * (double) i / 48000);
+            size_t next = 20000; int n = 0;
+            const auto out = play (p, in, [&] (size_t at) { if (at >= next) { p.setMix (++n % 2 == 0); p.buildNow(); next += 9000; } });
+            double bend = 0;
+            for (size_t i = 12000; i < out[0].size(); ++i) bend = std::max (bend, (double) std::abs (out[0][i] - 2 * out[0][i - 1] + out[0][i - 2]));
+            logMessage ("  largest bend " + juce::String (bend, 6));
+            expect (n > 15 && bend < 0.0015);
+        }
+
+        beginTest ("Every built-in headphone");
+        {
+            double low = 0, high = 0, cut = 0, gap = 0, further = 0;
+            int count = 0, bad = 0, normalLouder = 0, overHalf = 0;
+            juce::String worstName, gapName, lowName;
+            for (auto& model : p.data->models)
+                for (auto& q : model.profiles)
+                {
+                    auto e = std::make_shared<LoadedEq>();
+                    e->name = model.name; e->bands = q.bands; e->target = p.data->targets[(size_t) q.target];
+                    Settings s;
+                    const SoundCurve normal (e, s, *p.data);
+                    s.mix = true;
+                    const SoundCurve mixed (e, s, *p.data);
+                    double top = -99, bottom = 99, roughest = 0, normalMost = 0, mixMost = 0;
+                    const double middle = average (q.bands, 500, 2000);
+                    for (int i = 0; i <= 120; ++i)
+                    {
+                        const double f = 20 * std::pow (1000.0, i / 120.0), v = mixed.db (f);
+                        if (! std::isfinite (v)) ++bad;
+                        top = std::max (top, v); bottom = std::min (bottom, v);
+                        normalMost = std::max (normalMost, std::abs (normal.db (f)));
+                        mixMost = std::max (mixMost, std::abs (v + middle));     // the average only shifts the level
+                        roughest = std::max (roughest, std::abs (v - normal.db (f)));
+                    }
+                    if (top > high) { high = top; worstName = model.name; }
+                    if (bottom < low) { low = bottom; lowName = model.name + ", AutoEq's own curve reaches " + dB (-normalMost); }
+                    further = std::max (further, mixMost - normalMost);
+                    cut = std::max (cut, roughest);
+                    const double louder = normal.loudnessDb() - mixed.loudnessDb();
+                    normalLouder += louder > 0.1 ? 1 : 0;
+                    overHalf += louder > 0.5 ? 1 : 0;
+                    if (louder > gap) { gap = louder; gapName = model.name; }
+                    ++count;
+                }
+            logMessage ("  " + juce::String (count) + " profiles: highest " + dB (high) + " (" + worstName + "), lowest " + dB (low) + ", furthest from AutoEq " + dB (cut));
+            logMessage ("  quieter than the normal sound by over 0.1 dB: " + juce::String (normalLouder) + ", over 0.5 dB: " + juce::String (overHalf) + ", most " + dB (gap) + " (" + gapName + ")");
+            expectEquals (count, 8850);
+            expectEquals (bad, 0);
+            logMessage ("  most that Mix goes past AutoEq's own largest change: " + dB (further));
+            expect (further < 5.5, "never much more extreme than the original curve");
+        }
+        beginTest ("No allocation on the audio thread");
+        expectEquals (allocations.load(), 0);
+    }
+};
+static MixTests mixTests;
+//==============================================================================
 struct SpeedTests : juce::UnitTest
 {
     SpeedTests() : juce::UnitTest ("Speed", "speed") {}

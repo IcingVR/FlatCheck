@@ -27,6 +27,9 @@ public:
     int importTarget() const;
     void setImportTarget (int);
 
+    /** The optional Mix version of the headphone's EQ. Changes no other setting. */
+    void setMix (bool);
+    void setEstimateBass (bool);
     void resetEverything();
     void rememberSetup();
 
@@ -34,6 +37,7 @@ public:
     {
         flat::EqPtr eq;
         flat::Settings settings;
+        double match = 0;                       // turns Mix down if it would be louder, 0 or below
         bool bypassed = false;
     };
     Snapshot snapshot();
@@ -89,6 +93,7 @@ private:
     juce::CriticalSection stateLock, buildLock;
     flat::EqPtr eq;
     int importTargetIndex = 0;
+    bool mix = false, estimateBass = true;
 
     std::atomic<uint32_t> wanted { 1 }, built { 0 };
     std::atomic<double> rate { 0 };

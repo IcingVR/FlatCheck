@@ -38,6 +38,7 @@ struct Settings
     Preview preview = Preview::none;
     Phase phase = Phase::lowDelay;
     bool narrowPreviews = true;
+    bool mix = false, estimateBass = true;      // the optional Mix version, see SoundCurve::mixDb
 };
 
 class SoundCurve
@@ -53,6 +54,8 @@ public:
         if (eq == nullptr || ! eq->canAim (settings.aim))
             settings.aim = Aim::autoEq;
         amount = std::clamp (settings.amount, 0.0, 100.0) / 100.0;
+
+        if (settings.mix) prepareMix();
 
         // Loudest point of the whole curve, and how loud it makes music overall.
         double sum = 0, weights = 0;
@@ -89,10 +92,22 @@ public:
         return 0.0;
     }
 
+    /**
+        Mix: the same correction made for mixing. Mix = W * (C - M) - T, in dB.
+        C is the headphone's EQ, M its average from 500 Hz to 2 kHz, W keeps all of
+        it up to 6 kHz and half from 8 kHz, and T is half of the target's bass boost.
+    */
+    double mixDb (double f) const
+    {
+        const double x = std::clamp (std::log (std::max (f, 1.0) / 6000.0) / std::log (8000.0 / 6000.0), 0.0, 1.0);
+        const double w = 1.0 - 0.5 * x * x * (3.0 - 2.0 * x);
+        return w * (correction.db (f) - mixMiddle) - mixBassCut.db (f);
+    }
+
     /** The whole EQ in dB, without the preamp: the solid line. */
     double db (double f) const
     {
-        return amount * (correction.db (f) + aimDb (f)) + tone.db (f) + previewDb (settings.preview, f);
+        return (settings.mix ? mixDb (f) : amount * (correction.db (f) + aimDb (f))) + tone.db (f) + previewDb (settings.preview, f);
     }
 
     double preampDb() const                     { return -(peak + settings.headroom); }     // never above 0
@@ -141,6 +156,27 @@ public:
     static constexpr int numPoints = 700;
 
 private:
+    double correctionAverage (double low, double high) const
+    {
+        double sum = 0;
+        for (int i = 0; i <= 96; ++i) sum += correction.db (low * std::pow (high / low, i / 96.0));
+        return sum / 97.0;
+    }
+
+    void prepareMix()
+    {
+        mixMiddle = correctionAverage (500, 2000);
+        if (eq == nullptr) return;
+        if (eq->target.isKnown())
+            mixBassCut = BandsCurve (boostShelves (0.5));
+        else if (settings.estimateBass)
+        {
+            // Nobody knows what this EQ was aimed at, so judge by how much bass it adds.
+            const double g = std::clamp ((correctionAverage (20, 80) - correctionAverage (200, 500)) / 2, 0.0, 3.0);
+            mixBassCut = BandsCurve ({ { BandType::lowShelf, 105, g, 0.7 } });
+        }
+    }
+
     std::vector<Band> boostShelves (double part) const
     {
         std::vector<Band> b;
@@ -161,6 +197,8 @@ private:
     Settings settings;
     const HeadphoneData& data;
     BandsCurve correction, tone, boostNow, boostWanted;
+    BandsCurve mixBassCut { {} };
+    double mixMiddle = 0;
     double amount = 1, peak = 0, loudness = 0;
 };
 }
