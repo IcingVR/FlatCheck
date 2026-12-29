@@ -27,6 +27,11 @@ if(BUILD_EARWARE AND WIN32)
     add_definitions(-DJUCE_USE_WIN_WEBVIEW2=1)
 endif()
 
+if(BUILD_EARWARE)
+    set(JUCE_DIR "${FLATCHECK_JUCE_DIR}")
+    include(cmake/EarwareLinuxFix.cmake)
+endif()
+
 add_subdirectory("${FLATCHECK_JUCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/JUCE")
 
 add_subdirectory(plugins/FlatCheck)

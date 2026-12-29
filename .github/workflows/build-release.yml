@@ -1,8 +1,7 @@
-name: Build Release
+# The original Earware plugin. Only runs by hand: FlatCheck has its own workflow.
+name: Build Earware
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -38,7 +37,7 @@ jobs:
             xvfb
 
       - name: Configure
-        run: xvfb-run cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+        run: xvfb-run cmake -S . -B build -DBUILD_EARWARE=ON -DCMAKE_BUILD_TYPE=Release
 
       - name: Build VST3
         run: xvfb-run cmake --build build --target Earware_VST3
@@ -94,7 +93,7 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          cmake -S . -B build -DBUILD_EARWARE=ON -G "Visual Studio 17 2022" -A x64 `
             "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=${{ runner.temp }}/webview2"
 
       - name: Build VST3
@@ -140,7 +139,7 @@ jobs:
 
       - name: Configure
         run: |
-          cmake -S . -B build \
+          cmake -S . -B build -DBUILD_EARWARE=ON \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
