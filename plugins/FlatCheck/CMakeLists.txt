@@ -60,6 +60,7 @@ if(FLATCHECK_BUILD_TESTS)
     # Test the very same compiled code that goes into the plugin.
     target_include_directories(FlatCheckTests PRIVATE Source $<TARGET_PROPERTY:FlatCheck,INCLUDE_DIRECTORIES>)
     target_compile_definitions(FlatCheckTests PRIVATE $<TARGET_PROPERTY:FlatCheck,COMPILE_DEFINITIONS>)
+    target_compile_definitions(FlatCheckTests PRIVATE FLATCHECK_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/Tests")
     target_link_libraries(FlatCheckTests PRIVATE FlatCheck FlatCheckData)
     if(MSVC)
         target_compile_options(FlatCheckTests PRIVATE /utf-8)
