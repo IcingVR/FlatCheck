@@ -111,11 +111,12 @@ jobs:
           path: dist
           if-no-files-found: error
 
-  # Pushing a tag such as v0.1.0 publishes a pre-release, but only if both systems pass.
+  # Pushing a tag such as v0.1.0 publishes a Windows pre-release, but only if the
+  # Windows job passes. Add macos to needs, and its .pkg below, once the Mac version works.
   release:
     name: Publish the pre-release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, macos]
+    needs: windows
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -123,6 +124,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
+          name: FlatCheck-Windows-Installer
           path: built
       - name: Publish
         env:
@@ -131,5 +133,4 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
             --title "FlatCheck $version" --notes-file installer/RELEASE_NOTES.md \
-            "built/FlatCheck-Windows-Installer/FlatCheck-$version-Windows-Setup.exe" \
-            "built/FlatCheck-macOS/FlatCheck-$version-macOS.pkg"
+            "built/FlatCheck-$version-Windows-Setup.exe"

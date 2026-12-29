@@ -2,7 +2,7 @@
 
 Headphone correction for mixing. Put it last on your main track, pick your
 headphones, and monitor closer to neutral without the correction ending up in
-your exports. VST3 for Windows, VST3 and AU for macOS.
+your exports. VST3 for Windows. The code also has a VST3 and AU for macOS, not tested yet.
 
 ![FlatCheck](docs/flatcheck-dark.png)
 
@@ -25,7 +25,7 @@ FlatCheck is a fork of [Earware](https://github.com/AilaScott/Earware) by Aila S
 **Windows:** close your DAW and run `FlatCheck-<version>-Windows-Setup.exe`. It puts the
 plugin in `C:\Program Files\Common Files\VST3`. Remove it from Windows' installed apps list.
 
-**macOS:** close your DAW and open `FlatCheck-<version>-macOS.pkg`. It installs the VST3 and
+**macOS (not released or tested yet):** close your DAW and open `FlatCheck-<version>-macOS.pkg`. It installs the VST3 and
 the AU for every user.
 
 The installers aren't signed, so Windows SmartScreen and macOS will warn about an unknown
