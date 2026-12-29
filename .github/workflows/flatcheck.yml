@@ -111,11 +111,12 @@ jobs:
           path: dist
           if-no-files-found: error
 
-  # Pushing a tag such as v0.1.0 publishes a Windows pre-release, but only if the
-  # Windows job passes. Add macos to needs, and its .pkg below, once the Mac version works.
+  # Pushing a tag such as flatcheck-v0.1.0 publishes a Windows pre-release, but only if
+  # the Windows job passes. (Plain v0.1.0 and so on are Earware's own tags.)
+  # Add macos to needs, and its .pkg below, once the Mac version works.
   release:
     name: Publish the pre-release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/flatcheck-v')
     needs: windows
     runs-on: ubuntu-latest
     permissions:
@@ -130,7 +131,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${GITHUB_REF_NAME#flatcheck-v}"
           gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease \
             --title "FlatCheck $version" --notes-file installer/RELEASE_NOTES.md \
             "built/FlatCheck-$version-Windows-Setup.exe"
