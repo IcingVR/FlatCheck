@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "TestTools.h"
 
 // Draws the window into memory. Nothing appears on the screen.
 
@@ -36,6 +37,9 @@ struct WindowTests : juce::UnitTest
         }
         return nullptr;
     }
+
+    static Rec sine12() { Rec x { std::vector<float> (4800), std::vector<float> (4800) }; for (size_t i = 0; i < 4800; ++i) x[0][i] = 1.3f * (float) std::sin (i * 0.13); return x; }
+    static juce::MemoryBlock stateNow (FlatCheckProcessor& p) { juce::MemoryBlock b; p.getStateInformation (b); return b; }
 
     static bool same (const juce::Image& a, const juce::Image& b)
     {
@@ -84,30 +88,52 @@ struct WindowTests : juce::UnitTest
 
         beginTest ("Pictures of every page in both themes");
         MainPage m (p);
+        p.prepareToPlay (48000, 512);
+        const auto music = [] { auto x = noise (24000, 5, 0.85f); for (auto& v : x[1]) v *= 0.8f; return x; } ();
+        // Lets the sound catch up with the settings, then draws.
+        const auto settle = [&] { p.buildNow(); play (p, music); m.refresh(); m.frame (1.0 / 60); };
+        const auto picture = [&] (const juce::String& title, float scale = 1) { settle(); save (shot (m, scale), title); };
+        expect (button (m, "from 0.1, sounds like 0.1.  update") == nullptr);
         for (auto* theme : { "dark", "paper" })
         {
-            p.prefs->set ("theme", theme);
+            p.prefs->set ("theme", theme); p.prefs->set ("why", "no");
             const juce::String t (theme);
             p.setParam ("bypass", 0); p.setParam ("preview", 0); p.setMix (false);
-            m.closePanels(); m.refresh();
-            save (shot (m), t + "-main");
-            m.graph.setHot (3); save (shot (m), t + "-hover"); m.graph.setHot (-1);
-            p.setMix (true); m.refresh(); save (shot (m), t + "-mix");
-            p.importEq ("Filter 1: ON LSC Fc 105 Hz Gain 5 dB Q 0.7\nFilter 2: ON PK Fc 3000 Hz Gain -4 dB Q 1", "My import");
-            m.refresh(); save (shot (m), t + "-mix-unknown");
-            p.setMix (false); p.chooseHeadphone (p.data->find ("Truthear Gate"));
-            p.setParam ("preview", 1); m.refresh(); save (shot (m, 1.5f), t + "-phone-150");
-            p.setParam ("preview", 0); p.setParam ("bypass", 1); m.refresh(); save (shot (m), t + "-bypassed");
-            p.setParam ("bypass", 0); m.refresh();
+            m.closePanels();
+            p.mixIn.clear(); p.monitorOut.clear();
+            picture (t + "-main");
+            m.graph.point ({ 300, 150 }); save (shot (m), t + "-hover"); m.graph.point ({ -1, -1 });
+            p.setMix (true); p.prefs->set ("why", "yes"); picture (t + "-mix");
+            p.importEq ("Preamp: -5.3 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5 dB Q 0.7\nFilter 2: ON PK Fc 3000 Hz Gain -4 dB Q 1\nFilter 3: OFF PK Fc 100 Hz Gain 1 dB Q 1", "My import");
+            p.setParam ("preview", 3); p.setParam ("mono", 1);
+            picture (t + "-unknown-and-preview");
+            p.setParam ("mono", 0); p.setMix (false); p.chooseHeadphone (p.data->find ("Truthear Gate"));
+            p.setParam ("preview", 1); p.setParam ("phase", 1); picture (t + "-phone-150", 1.5f);
+            p.setParam ("preview", 0); p.setParam ("phase", 0); p.setParam ("bypass", 1); picture (t + "-compare");
+            p.setParam ("unity", 1); picture (t + "-unity");
+            p.setParam ("unity", 0); p.setParam ("bypass", 0);
+            p.prefs->set ("range", "6"); p.prefs->set ("withGain", "yes"); p.setParam ("bass", 6);
+            for (auto& v : { 1, 2 }) { juce::ignoreUnused (v); play (p, sine12()); }
+            picture (t + "-clipped-gain");
+            p.prefs->set ("range", "12"); p.prefs->set ("withGain", "no"); p.setParam ("bass", 1.5f);
+            {
+                const auto now = stateNow (p);
+                p.importEq ("Filter 1: ON PK Fc 18000 Hz Gain 12 dB Q 50", "A very long name for an imported EQ that someone typed in by hand");
+                makeOld (p); picture (t + "-old-project");
+                m.openPanel (m.update); save (shot (m), t + "-update");
+                m.closePanels();
+                p.setStateInformation (now.getData(), (int) now.getSize());
+            }
+            settle();
             m.openPanel (m.pick); m.pick.search ("aria"); m.pick.showVersions (1); save (shot (m), t + "-pick"); m.pick.search ({});
             m.openPanel (m.settings); save (shot (m), t + "-settings");
             m.import.clear(); m.openPanel (m.import); save (shot (m), t + "-import");
             m.import.load ("Filter 1: ON PK Fc 100 Hz", "x"); save (shot (m), t + "-import-error");
-            m.import.load ("Filter 1: ON PK Fc 100 Hz Gain 2 dB Q 1", "My import"); save (shot (m), t + "-import-target");
+            m.import.load ("Preamp: -2.4 dB\nFilter 1: ON PK Fc 100 Hz Gain 2 dB Q 1\nFilter 2: OFF PK Fc 200 Hz Gain 2 dB Q 1", "My import"); save (shot (m), t + "-import-target");
+            expect (p.lastImport.hasPreamp && p.lastImport.preamp == -2.4 && p.lastImport.switchedOff == 1);
             m.closePanels();
             p.chooseHeadphone (p.data->find ("Truthear Gate"));
-        }
-        {
+        }        {
             // Every drawn piece has to be there: an empty path once hid all the dials.
             const auto d = look::dial (112, -135, 81, 1);
             for (auto* q : { &d.disc, &d.hub, &d.fill, &d.cuts, &d.hand }) expect (q->getLength() > 50 && ! q->getBounds().isEmpty());
@@ -115,7 +141,7 @@ struct WindowTests : juce::UnitTest
             expect (look::wavyAcross (56, 1).getLength() > 800 && look::wavyDown (231, 267, 537, 1).getLength() > 260);
         }
         p.prefs->set ("theme", "dark");
-        m.refresh();
+        settle();
         expect (same (shot (m), shot (m)), "the wobble never changes between two drawings");
 
         beginTest ("Nothing is redrawn while nothing changes, and a frame is quick");
@@ -143,6 +169,92 @@ struct WindowTests : juce::UnitTest
             expect (total / 60 < 16.7);
         }
 
+        beginTest ("The window says what is really happening");
+        {
+            const auto finds = [&] (const juce::String& words) { return button (m, words) != nullptr; };
+            settle();
+            expect (p.status().ready() && ! p.status().pending && p.status().settled);
+            expect (finds ("Unity bypass") && finds ("Compare dry") && finds ("Mono") && finds ("AutoEq") && finds ("why?") != finds ("less"));
+            button (m, "Unity bypass")->onClick(); settle();
+            expect (p.param ("unity") == 1.0f && p.param ("bypass") == 0.0f && button (m, "Unity bypass")->getTitle().endsWith ("on") && p.status().path == Path::unity);
+            button (m, "Unity bypass")->onClick();
+            button (m, "Compare dry")->onClick(); settle();
+            expect (p.param ("unity") == 0.0f && p.param ("bypass") == 1.0f && p.status().path == Path::compare);
+            button (m, "Compare dry")->onClick(); button (m, "Mono")->onClick(); settle();
+            expect (p.param ("mono") == 1.0f && p.param ("bypass") == 0.0f);
+            button (m, "Mono")->onClick();
+
+            expectEquals (LevelMeters::words (0), juce::String ("silent")); expectEquals (LevelMeters::words (0.0001f), juce::String ("under -60"));
+            expectEquals (LevelMeters::words (1), juce::String ("0.0")); expectEquals (LevelMeters::words (0.47315f), juce::String ("-6.5"));
+            expect (LevelMeters::words (1.001f).startsWith ("+0.0") && LevelMeters::words (1.001f) != "+0.0", "a little over never reads as zero");
+            expect (LevelMeters::xFor (6) == 340 && LevelMeters::xFor (-60) == 16 && LevelMeters::xFor (0) < 340);
+            p.mixIn.clear(); play (p, music);
+            expect (p.mixIn.highest (0) > 0.5f);
+            LevelMeters meters (p);
+            button (meters, "clear")->onClick();
+            expectEquals (p.mixIn.highest (0), 0.0f); expect (p.monitorOut.highest (0) > 0);
+
+            expectWithinAbsoluteError (GraphView::yExact (0, 12), 146.0, 1e-9); expectWithinAbsoluteError (GraphView::yExact (12, 12), 90.0, 1e-9); expectWithinAbsoluteError (GraphView::yExact (-6, 12), 174.0, 1e-9);
+        }
+
+        beginTest ("Holding a preview button: a click keeps it, a hold, a drag away or closing the window doesn't");
+        {
+            settle();
+            auto* car = dynamic_cast<PreviewButton*> (button (m, "Car"));
+            expect (car != nullptr);
+            const auto event = [&] (float x)
+            {
+                const auto t = juce::Time::getCurrentTime();
+                return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { x, 30 }, juce::ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0, car, car, t, { 30, 30 }, t, 1, false);
+            };
+            const auto heard = [&] { return p.snapshot().settings.preview; };
+            car->mouseDown (event (30));
+            expect (heard() == flat::Preview::car && p.param ("preview") == 0.0f, "plays at once");
+            car->mouseUp (event (30));
+            expect (heard() == flat::Preview::car && p.param ("preview") == 2.0f && p.auditioning() < 0, "a click keeps it");
+            p.setParam ("preview", 0);
+
+            car->mouseDown (event (30)); juce::Thread::sleep (400); car->mouseUp (event (30));
+            expect (heard() == flat::Preview::none && p.param ("preview") == 0.0f, "a hold goes back");
+            car->mouseDown (event (30)); car->mouseUp (event (500));
+            expect (heard() == flat::Preview::none, "so does dragging away");
+            car->mouseDown (event (30)); m.frame (1.0 / 60);
+            expect (heard() == flat::Preview::none, "and losing the mouse, or the focus");
+            car->mouseDown (event (30)); m.openPanel (m.settings);
+            expect (heard() == flat::Preview::none); m.closePanels();
+            {
+                MainPage second (p);
+                auto* phone = dynamic_cast<PreviewButton*> (button (second, "Phone"));
+                phone->mouseDown (event (30));
+                expect (heard() == flat::Preview::phone);
+            }
+            expect (heard() == flat::Preview::none, "and closing the window");
+        }
+
+        beginTest ("Updating an old project from the window");
+        {
+            const auto now = stateNow (p);
+            makeOld (p); settle();
+            auto* old = button (m, "from 0.1, sounds like 0.1.  update");
+            expect (old != nullptr);
+            if (old != nullptr) old->onClick();
+            expect (m.update.isVisible() && p.isLegacy());
+            button (m, "keep the old sound")->onClick();
+            expect (p.isLegacy() && ! m.update.isVisible());
+            button (m, "from 0.1, sounds like 0.1.  update")->onClick();
+            button (m, "update this project")->onClick(); settle();
+            expect (! p.isLegacy() && button (m, "from 0.1, sounds like 0.1.  update") == nullptr);
+            p.setStateInformation (now.getData(), (int) now.getSize());
+        }
+
+        beginTest ("The new slider works from the keyboard");
+        {
+            WordSlider k (p, "trebleStrength", "Above 8 kHz");
+            p.setParam ("trebleStrength", 50);
+            k.keyPressed (juce::KeyPress (juce::KeyPress::upKey)); expectWithinAbsoluteError (p.param ("trebleStrength"), 55.0f, 1e-3f);
+            k.keyPressed (juce::KeyPress (juce::KeyPress::downKey, juce::ModifierKeys::shiftModifier, 0)); expectWithinAbsoluteError (p.param ("trebleStrength"), 54.0f, 1e-3f);
+            k.keyPressed (juce::KeyPress (juce::KeyPress::endKey)); expectWithinAbsoluteError (p.param ("trebleStrength"), 100.0f, 1e-3f);
+        }
         beginTest ("Knobs work from the keyboard and snap back on double-click");
         {
             Knob k (p, "bass", "Bass", false);
@@ -248,7 +360,7 @@ struct WindowTests : juce::UnitTest
                 FlatCheckProcessor fresh;
                 expectEquals (fresh.param ("preview"), 0.0f); expectEquals (fresh.param ("bypass"), 0.0f);
                 expectEquals (fresh.param ("amount"), 70.0f);
-                expect (fresh.snapshot().eq != nullptr && fresh.snapshot().eq->name == "Truthear Gate" && fresh.snapshot().settings.mix);
+                expect (fresh.snapshot().eq != nullptr && fresh.snapshot().eq->name == "Truthear Gate" && fresh.mixOn());
 
                 fresh.setStateInformation (project.getData(), (int) project.getSize());
                 expectEquals (fresh.param ("preview"), (float) preview); expectEquals (fresh.param ("bypass"), (float) bypass);
@@ -256,12 +368,12 @@ struct WindowTests : juce::UnitTest
             p.setParam ("preview", 0); p.setParam ("bypass", 0); p.setParam ("amount", 80); p.setMix (false);
         }
 
-        beginTest ("The Mix button is big and always says on or off");
+        beginTest ("The Mix button is big and always says on or off, and Mix off is one click");
         {
             {
                 p.prefs->set ("keep", "no");
                 FlatCheckProcessor fresh;
-                expect (! fresh.snapshot().settings.mix);
+                expect (! fresh.mixOn());
                 p.prefs->set ("keep", "yes");
 
                 // A project from before Mix existed has no word about it, and stays off.
@@ -270,7 +382,7 @@ struct WindowTests : juce::UnitTest
                 juce::AudioProcessor::copyXmlToBinary (*old.createXml(), block);
                 fresh.setMix (true);
                 fresh.setStateInformation (block.getData(), (int) block.getSize());
-                expect (! fresh.snapshot().settings.mix);
+                expect (! fresh.mixOn());
             }
             m.closePanels(); m.refresh();
             auto* b = button (m, "Mix off");
@@ -279,9 +391,9 @@ struct WindowTests : juce::UnitTest
             {
                 expect (b->getWidth() >= 80 && b->getHeight() >= 36);
                 b->onClick(); m.refresh();
-                expect (p.snapshot().settings.mix && button (m, "Mix on") == b && b->getTitle().endsWith ("on"));
+                expect (p.mixOn() && button (m, "Mix on") == b && b->getTitle().endsWith ("on"));
                 b->onClick(); m.refresh();
-                expect (! p.snapshot().settings.mix && button (m, "Mix off") == b && b->getTitle().endsWith ("off"));
+                expect (! p.mixOn() && button (m, "Mix off") == b && b->getTitle().endsWith ("off"));
             }
         }
 

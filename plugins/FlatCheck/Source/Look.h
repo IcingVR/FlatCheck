@@ -62,6 +62,8 @@ public:
                             const juce::String&, const juce::Drawable*, const Colour*) override;
     void getIdealPopupMenuItemSize (const juce::String&, bool, int, int&, int&) override;
     int getMenuWindowFlags() override                           { return 0; }       // no shadow
+    Rectangle<int> getTooltipBounds (const juce::String&, juce::Point<int>, Rectangle<int>) override;
+    void drawTooltip (juce::Graphics&, const juce::String&, int, int) override;
     void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int, int, int, int, bool, int, int, bool, bool) override;
     int getDefaultScrollbarWidth() override                     { return 10; }
     void fillTextEditorBackground (juce::Graphics&, int, int, juce::TextEditor&) override {}

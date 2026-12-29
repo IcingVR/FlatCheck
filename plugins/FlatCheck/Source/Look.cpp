@@ -132,6 +132,30 @@ void Style::drawPopupMenuItem (juce::Graphics& g, const Rectangle<int>& area, bo
     text (g, s, r.reduced (10, 0), highlighted && active ? look::ink : active ? theme.fg : theme.soft.withAlpha (.55f), 15, ticked);
 }
 
+static juce::TextLayout tipLayout (const juce::String& s, Colour c)
+{
+    juce::AttributedString a;
+    a.append (s, font (13), c);
+    juce::TextLayout t;
+    t.createLayoutWithBalancedLineLengths (a, 300);
+    return t;
+}
+
+Rectangle<int> Style::getTooltipBounds (const juce::String& s, juce::Point<int> at, Rectangle<int> area)
+{
+    const auto t = tipLayout (s, theme.fg);
+    const int w = (int) std::ceil (t.getWidth()) + 24, h = (int) std::ceil (t.getHeight()) + 16;
+    return Rectangle<int> (at.x > area.getCentreX() ? at.x - w - 12 : at.x + 18, at.y > area.getCentreY() ? at.y - h - 8 : at.y + 18, w, h).constrainedWithin (area);
+}
+
+void Style::drawTooltip (juce::Graphics& g, const juce::String& s, int w, int h)
+{
+    g.fillAll (theme.bg);
+    g.setColour (theme.fg);
+    g.drawRect (0, 0, w, h, 2);
+    tipLayout (s, theme.fg).draw (g, { 12, 8, (float) w - 20, (float) h - 12 });
+}
+
 void Style::drawScrollbar (juce::Graphics& g, juce::ScrollBar&, int x, int y, int w, int h, bool vertical, int start, int size, bool, bool)
 {
     g.setColour (theme.soft);

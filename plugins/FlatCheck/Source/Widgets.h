@@ -103,18 +103,64 @@ private:
     double fromValue = 0;
 };
 
-/** Output level. Only repaints when the bar really moves. */
-class Meter : public juce::Component
+/** One setting as words over a bar you drag: "Above 8 kHz   50%". */
+class WordSlider : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    void style (const look::Theme& t)                   { theme = t; repaint(); }
-    void update (float newPeak, double seconds);
+    WordSlider (FlatCheckProcessor&, const char* paramId, const juce::String& label);
+    void style (const look::Theme& t, juce::Colour a)   { theme = t; accent = a; repaint(); }
+    void refresh();
     void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void enablementChanged() override                   { repaint(); }
+    bool keyPressed (const juce::KeyPress&) override;
+    void focusGained (FocusChangeType t) override       { focus.gained (t); repaint(); }
+    void focusLost (FocusChangeType) override           { repaint(); }
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
 private:
+    void put (double);
+    FlatCheckProcessor& processor;
+    const char* id;
+    juce::RangedAudioParameter& parameter;
+    juce::String label;
     look::Theme theme = look::Theme::make (false);
-    double level = -100, held = -100, heldFor = 0, redFor = 0;
-    int barShown = -1;
-    juce::String words { "silent" };
-    bool redShown = false;
+    juce::Colour accent = look::red;
+    KeyboardFocus focus;
+    float shown = -1;
+    bool dragging = false;
+};
+
+/** Mix in and Monitor out, sample peaks on one shared scale. Only repaints when something moves. */
+class LevelMeters : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit LevelMeters (FlatCheckProcessor&);
+    void style (const look::Theme&, juce::Colour accent);
+    void update (double seconds);
+    void paint (juce::Graphics&) override;
+
+    static constexpr double lowest = -60, top = 6;
+    static float xFor (double db)                       { return (float) (16 + (juce::jlimit (lowest, top, db) - lowest) / (top - lowest) * 324); }
+    /** "-6.5", "+1.2", "silent" for real zeros, "under -60" for anything quieter than the scale. */
+    static juce::String words (float highest);
+
+private:
+    struct Row
+    {
+        flat::LevelTap& tap;
+        const char* name;
+        float y;
+        InkButton clear { "clear" };
+        std::array<flat::BarMotion, 2> bars;
+        juce::Array<int> shown;
+        juce::String text[2];
+        bool over[2] = {};
+        int channels = 2;
+    };
+    std::array<Row, 2> rows;
+    look::Theme theme = look::Theme::make (false);
 };

@@ -297,6 +297,8 @@ juce::String FlatCheckProcessor::importEq (const juce::String& text, const juce:
     e->name = name.isEmpty() ? "Imported EQ" : name;
     e->imported = true;
     e->bands = std::move (r.bands);
+    r.bands.clear();
+    lastImport = r;
     e->target = targetForImport (target);
     keepImport();
     { const juce::ScopedLock sl (stateLock); importTargetIndex = target; }

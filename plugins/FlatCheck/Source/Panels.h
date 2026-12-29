@@ -104,6 +104,21 @@ private:
     bool asking = false;
 };
 
+/** Shown only for a project from 0.1.x: what would change, then yes or no. */
+class UpdatePanel : public Panel
+{
+public:
+    explicit UpdatePanel (FlatCheckProcessor&);
+    void style (const look::Theme&, juce::Colour) override;
+    void opened() override                              { lines = processor.conversionSummary(); repaint(); }
+    void resized() override;
+    void paint (juce::Graphics&) override;
+
+private:
+    juce::StringArray lines;
+    InkButton yes { "update this project" }, no { "keep the old sound" };
+};
+
 class ImportPanel : public Panel
 {
 public:

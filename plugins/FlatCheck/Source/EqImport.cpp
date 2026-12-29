@@ -76,7 +76,14 @@ ImportResult parseEqText (const juce::String& text)
         const auto command = line.upToFirstOccurrenceOf (":", false, false).trim();
 
         if (command.startsWithIgnoreCase ("Preamp"))
-            continue;                                           // FlatCheck works out its own
+        {
+            // FlatCheck works out its own. Remember this one, so the window can say what happened to it.
+            juce::StringArray w;
+            w.addTokens (line.fromFirstOccurrenceOf (":", false, false), " \t", {});
+            w.removeEmptyStrings();
+            if (double v = 0; toNumber (w[0], v)) { r.hasPreamp = true; r.preamp = v; }
+            continue;
+        }
 
         if (! command.startsWithIgnoreCase ("Filter") || ! line.containsChar (':'))
         {
@@ -165,11 +172,12 @@ ImportResult parseEqText (const juce::String& text)
         }
 
         r.bands.push_back (b);
-        if (r.bands.size() > 500)                               return fail (n, "that's more than 500 filters.");
+        if (r.bands.size() > ImportResult::mostFilters)         return fail (n, "that's more than 500 filters.");
     }
 
     if (r.bands.empty())
         return fail (0, off > 0 ? "Every filter in there is switched off." : "I couldn't find any filters in there.");
+    r.switchedOff = off;
     return r;
 }
 }

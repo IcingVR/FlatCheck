@@ -26,6 +26,8 @@ public:
     void chooseHeadphone (int model, int profile = 0);
     /** Loads pasted text. On an error nothing changes and the reason comes back. */
     juce::String importEq (const juce::String& text, const juce::String& name, int importTarget = 0);
+    /** What was in the last file that loaded. Its bands are not kept here. */
+    flat::ImportResult lastImport;
     /** Answers to "What was this EQ aimed at?" The first one is "I don't know". */
     static juce::StringArray importTargetNames();
     int importTarget() const;

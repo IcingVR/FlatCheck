@@ -287,7 +287,7 @@ SettingsPanel::SettingsPanel (FlatCheckProcessor& p) : Panel (p)
                 { "Dashed line (headphone EQ only)", "orig", false, { "show", "hide" }, "show", {}, {} },
                 { "Phase", "phase", true, { "Low delay", "Linear" }, {}, {}, {} },
                 { "Extra headroom, dB", "headroom", true, { "0", "1", "3" }, {}, {}, {} },
-                { "Phone and laptop go mono-ish", "narrow", true, { "yes", "no" }, {}, {}, {} },
+                { "Phone in mono, Laptop 40% side", "narrow", true, { "yes", "no" }, {}, {}, {} },
                 { "Turn off for exports", "exportOff", true, { "yes", "no" }, {}, {}, {} },
                 { "Open with my last setup", "keep", false, { "yes", "no" }, "yes", {}, {} } };
 
@@ -418,9 +418,42 @@ void SettingsPanel::paint (juce::Graphics& g)
         look::text (g, "Clears your EQ and every setting. Saved headphones stay.", { 22, 434, 361, 22 }, theme.soft, 13);
     }
     if (processor.param ("exportOff") > .5f)
-        lines ("Real-time exports can't be detected. For those, hit Bypass by hand before you export.", 437, 281, 361, 38);
+        lines ("Works when your DAW says it's rendering offline. A real-time export looks like playback, so turn on Unity bypass first.", 437, 281, 361, 38);
     lines ("Headphone list from AutoEq by Jaakko Pasanen, MIT license. Based on Earware by Aila Scott, GPL 3.0. "
            "Built with JUCE. Font: Zen Maru Gothic, OFL. Version " FLATCHECK_VERSION ".", 437, 364, 361, 80);
+}
+
+//==============================================================================
+UpdatePanel::UpdatePanel (FlatCheckProcessor& p) : Panel (p)
+{
+    heading = "This project is from FlatCheck 0.1";
+    for (auto* b : { &yes, &no }) { b->isPatch = true; addAndMakeVisible (b); }
+    yes.setToggleState (true, juce::dontSendNotification);
+    yes.onClick = [this] { processor.convertToNew(); if (onClose) onClose(); };
+    no.onClick = [this] { if (onClose) onClose(); };
+}
+
+void UpdatePanel::style (const look::Theme& t, juce::Colour a)
+{
+    Panel::style (t, a);
+    yes.style (t, a); no.style (t, a);
+}
+
+void UpdatePanel::resized()
+{
+    Panel::resized();
+    yes.setBounds (22, 330, yes.idealWidth(), 32);
+    no.setBounds (yes.getRight() + 14, 330, no.idealWidth(), 32);
+}
+
+void UpdatePanel::paint (juce::Graphics& g)
+{
+    Panel::paint (g);
+    look::text (g, "It plays exactly the way it did, and saving keeps it that way.", { 22, 80, 776, 24 }, theme.fg, 16);
+    look::text (g, "If you update it:", { 22, 124, 776, 24 }, theme.fg, 16, true);
+    float y = 154;
+    for (auto& l : lines) { look::text (g, l, { 22, y, 776, 24 }, theme.fg, 15); y += 27; }
+    look::text (g, "To go back afterwards, reopen the project without saving.", { 22, 380, 776, 22 }, theme.soft, 13);
 }
 
 //==============================================================================
@@ -545,6 +578,18 @@ void ImportPanel::paint (juce::Graphics& g)
         look::text (g, "What was this EQ aimed at?", { 22, 108, 776, 24 }, theme.fg, 16);
         look::text (g, processor.importTarget() == 0 ? "Without that, Aim for stays on the EQ as it is."
                                                      : "Now Less bass and Flat bass know how much bass to take out.", { 22, 190, 776, 22 }, theme.soft, 13);
+
+        // What happened to the file, line by line.
+        const auto& r = processor.lastImport;
+        const auto own = flat::finishImpulse (flat::SoundCurve (s.eq, s.settings, *processor.data), s.match, 48000).gain.total();
+        juce::StringArray notes;
+        notes.add (r.hasPreamp ? "The file's preamp, " + juce::String (r.preamp, 1) + " dB, isn't used. FlatCheck works out its own from the finished EQ."
+                               : juce::String ("The file has no preamp. FlatCheck works out its own from the finished EQ."));
+        notes.add ("With your current settings that is " + juce::String (std::abs (own) < .05 ? 0.0 : own, 1) + " dB.");
+        if (r.switchedOff > 0) notes.add (juce::String (r.switchedOff) + (r.switchedOff == 1 ? " filter was" : " filters were") + " switched off in the file and left out.");
+        notes.add ("One file can have up to " + juce::String (flat::ImportResult::mostFilters) + " filters.");
+        float y = 306;
+        for (auto& line : notes) { look::text (g, line, { 22, y, 776, 22 }, theme.fg, 14); y += 24; }
         return;
     }
     look::text (g, "Paste a ParametricEQ file from AutoEq, or drop one on the window.", { 22, 76, 776, 20 }, theme.fg, 14);

@@ -112,6 +112,20 @@ struct PathTests : juce::UnitTest
             expect (started > 0 && isCopy (out, in, (int) late, started), "phase " + juce::String (phase));
             expect (p.status().path == Path::protectedExport && p.status().settled);
 
+            // Loading a project and changing the phase in the middle of a render don't get through either.
+            const auto kept = stateOf (p);
+            p.prepareToPlay (48000, 512);
+            int moves = 0;
+            const auto rough = play (p, in, [&] (size_t at)
+            {
+                if (at < 5000) return;
+                if (++moves % 7 == 0) p.setStateInformation (kept.getData(), (int) kept.getSize());
+                p.setParam ("phase", (float) (moves % 2)); p.setParam ("amount", (float) (moves % 100)); p.setMix (moves % 3 == 0);
+                p.buildNow();
+            });
+            expect (moves > 50 && isCopy (rough, in, (int) late));
+            open (p, kept);
+
             // The very end too: silence pushes the last of the delayed input out.
             Rec tail = in;
             for (auto& c : tail) { std::fill (c.begin(), c.end(), 0.0f); std::copy_n (in[0].begin(), 1000, c.begin()); }
@@ -131,6 +145,30 @@ struct PathTests : juce::UnitTest
             expect (! isCopy (play (p, in), in, (int) late) && p.status().path == Path::monitor);
             p.setNonRealtime (false); p.setParam ("exportOff", 1); p.setParam ("amount", 100);
         }
+
+        beginTest ("Protected export and Unity at every rate, with tiny, odd, huge and changing buffers");
+        for (double rate : { 44100.0, 48000.0, 88200.0, 96000.0, 192000.0 })
+            for (int size : { 1, 3, 127, 129, 4096, 20000, 0 })
+                for (bool unity : { false, true })
+                {
+                    p.setParam ("phase", size % 2 == 0 ? 1.0f : 0.0f); p.setParam ("unity", unity ? 1.0f : 0.0f); p.setNonRealtime (! unity);
+                    p.prepareToPlay (rate, std::max (1, size));
+                    const size_t length = size > 0 && size < 100 ? 3000 : 40000;
+                    const auto in = noise (length, size + 1);
+                    Rec out = in;
+                    juce::MidiBuffer midi;
+                    juce::Random r (5);
+                    for (size_t at = 0; at < length;)
+                    {
+                        const int n = (int) std::min (length - at, (size_t) (size > 0 ? size : 1 + r.nextInt (6000)));
+                        float* where[] = { out[0].data() + at, out[1].data() + at };
+                        juce::AudioBuffer<float> b (where, 2, n);
+                        p.processBlock (b, midi);
+                        at += (size_t) n;
+                    }
+                    expect (isCopy (out, in, p.getLatencySamples()), juce::String (rate) + ", " + juce::String (size));
+                }
+        p.setNonRealtime (false); p.setParam ("unity", 0); p.setParam ("phase", 0);
 
         beginTest ("Switches made while stopped are complete when playback starts");
         {
