@@ -103,7 +103,7 @@ MainPage::MainPage (FlatCheckProcessor& p)
     exportOff.onClick = [this] { processor.setParam ("exportOff", processor.param ("exportOff") > .5f ? 0.0f : 1.0f); };
     exportOff.setTooltip ("Real-time exports can't be detected. For those, hit Bypass by hand.");
 
-    bypass.onClick = [this] { processor.setParam ("bypass", now.bypassed ? 0.0f : 1.0f); };
+    bypass.onClick = [this] { processor.setParam ("bypass", now.compare ? 0.0f : 1.0f); };
     bypass.painter = [this] (juce::Graphics& g, juce::Rectangle<float>, InkButton&)
     {
         juce::Path shape;
@@ -111,10 +111,10 @@ MainPage::MainPage (FlatCheckProcessor& p)
         shape.cubicTo (60, 0, 130, 5, 188, 2);
         shape.lineTo (190, 64); shape.lineTo (0, 64);
         shape.closeSubPath();
-        g.setColour (now.bypassed ? look::cream : juce::Colour (0xfff3c03c));
+        g.setColour (now.compare ? look::cream : juce::Colour (0xfff3c03c));
         g.fillPath (shape);
         if (theme.paper) look::stroke (g, shape, look::ink, 2.2f);
-        look::text (g, now.bypassed ? "Bypassed" : "Bypass", { 22, 0, 166, 64 }, look::ink, 23, true);
+        look::text (g, now.compare ? "Bypassed" : "Bypass", { 22, 0, 166, 64 }, look::ink, 23, true);
     };
 
     for (int i = 0; i < 5; ++i)
@@ -170,7 +170,7 @@ void MainPage::layout()
 
 void MainPage::frame (double seconds)
 {
-    meter.update (processor.takeOutputPeak(), seconds);
+    meter.update (processor.monitorOut.takeLive (0), seconds);
 
     if (seen != processor.changeCount() || prefsChanged)
     {
@@ -194,21 +194,21 @@ void MainPage::refresh()
     const auto t = look::Theme::make (processor.prefs->get ("theme", "dark") == "paper");
     const auto a = look::accent ((int) s.settings.preview);
     const bool newLook = first || t.paper != theme.paper || a != accent;
-    const bool mixChanged = first || s.settings.mix != now.settings.mix;
-    const bool previewChanged = first || s.settings.preview != now.settings.preview, bypassChanged = first || s.bypassed != now.bypassed;
+    struct { bool bypassed; } dummy; (void) dummy; const bool mixChanged = first || s.settings.mix != now.settings.mix;
+    const bool previewChanged = first || s.settings.preview != now.settings.preview, bypassChanged = first || s.compare != now.compare;
     now = s;
     theme = t; accent = a;
 
     // One curve for the graph, strips and preamp.
     const SoundCurve curve (s.eq, s.settings, *processor.data);
     graph.setLook (theme, accent, juce::jlimit (6, 18, processor.prefs->get ("range", "12").getIntValue()), processor.prefs->get ("orig", "show") == "show");
-    graph.setSound (curve, s.bypassed);
+    graph.setSound (curve, s.compare);
 
-    const bool unknown = s.settings.mix && s.eq != nullptr && ! s.eq->target.isKnown() && ! s.bypassed;
+    const bool unknown = s.settings.mix && s.eq != nullptr && ! s.eq->target.isKnown() && ! s.compare;
     estimate.setVisible (unknown);
     estimate.setTitle ("Target unknown, bass estimated: " + juce::String (s.settings.estimateBass ? "on" : "off"));
     estimate.repaint();
-    graph.setNotice (s.bypassed ? "bypassed" : unknown || s.settings.preview == Preview::none ? juce::String()
+    graph.setNotice (s.compare ? "bypassed" : unknown || s.settings.preview == Preview::none ? juce::String()
                                              : juce::String (previewNames[(int) s.settings.preview]) + " preview is on");
 
     const auto title = s.eq != nullptr ? s.eq->name : juce::String ("Choose headphones");
@@ -247,7 +247,7 @@ void MainPage::refresh()
     const auto signedDb = [] (float v) { return juce::String (v > 0.04f ? "+" : "") + juce::String (std::abs (v) < .05f ? 0.0f : v, 1); };
     put (bassWords, "Bass " + signedDb (processor.param ("bass")), { 18, 455, 100, 24 });
     put (trebleWords, "Treble " + signedDb (processor.param ("treble")), { 118, 505, 112, 24 });
-    const double pre = s.bypassed ? 0.0 : curve.preampDb() + s.match;
+    const double pre = s.compare ? 0.0 : curve.preampDb() + s.match;
     put (preamp, (pre < -.05 ? juce::String (pre, 1) : juce::String ("0.0")) + " dB", { 604, 298, 200, 38 });
     source.setButtonText (s.eq == nullptr ? juce::String() : s.eq->imported ? juce::String ("imported EQ")
                                            : s.eq->source.isEmpty() ? juce::String() : "measured by " + s.eq->source);

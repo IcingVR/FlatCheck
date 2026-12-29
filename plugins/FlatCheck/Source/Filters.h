@@ -66,6 +66,31 @@ inline int maxFilterLength (double sampleRate)  { return 65536 * rateMultiple (s
 /** Impulse response of (curve + gainDb). Low delay starts at once, linear is centred. */
 std::vector<float> makeImpulse (const SoundCurve&, double gainDb, Phase, double sampleRate);
 
+/** Where a filter is loudest: every frequency checked, then the top ones sharpened. */
+struct Loudest { double db = -300, freq = 0; };
+Loudest findLoudest (const std::vector<float>& impulse, double sampleRate);
+
+/** What was done to the level, and why. Goes to the window with the filter it belongs to. */
+struct GainInfo
+{
+    uint32_t id = 0;
+    double trim = 0;                // makes room for the EQ's loudest point, 0 or below
+    double headroom = 0;            // extra room asked for in the settings, 0 or below
+    double match = 0;               // old projects' Mix only, 0 or below
+    double compare = 0;             // gain for the dry sound in Compare, 0 or below
+    double loudestFreq = 0;         // the point the trim is for
+    double loudestNow = 0;          // the finished filter's real maximum, all gains included
+    int latency = 0;
+    Phase phase = Phase::lowDelay;
+    bool legacy = false;
+    double total() const            { return trim + headroom + match; }
+};
+
+struct FinishedImpulse { std::vector<float> samples; GainInfo gain; bool usable = false; };
+
+/** Makes the filter, measures its real maximum and turns it down to fit. Unusable if it isn't finite. */
+FinishedImpulse finishImpulse (const SoundCurve&, double match, double sampleRate);
+
 /** Numbers for many frequencies, real and imaginary parts apart so the CPU can do 4 or 8 at once. */
 struct Spectra
 {
@@ -90,6 +115,7 @@ struct Filter
     // These travel with the filter so everything changes in the same crossfade.
     int latency = 0;
     float width = 1, bypassGain = 1;
+    GainInfo gain;
 };
 
 /**

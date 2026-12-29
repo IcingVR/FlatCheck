@@ -2,8 +2,15 @@
 
 // FlatCheck - turns the settings into one EQ curve. The sound, the graph, the
 // strips and the preamp all read the same curve.
+//
+// The order, in dB:
+//   amount x treble strength x (correction + target change)  the headphone part
+//   + bass and treble shelves + preview                      yours, never scaled
+//   - automatic trim - extra headroom                        worked out in Filters.cpp
+// Old projects (format 1) keep 0.1.1's own Mix formula and preamp instead.
 
 #include "HeadphoneData.h"
+#include <array>
 #include <memory>
 
 namespace flat
@@ -37,8 +44,12 @@ struct Settings
     Aim aim = Aim::autoEq;
     Preview preview = Preview::none;
     Phase phase = Phase::lowDelay;
-    bool narrowPreviews = true;
-    bool mix = false, estimateBass = true;      // the optional Mix version, see SoundCurve::mixDb
+    bool legacy = false;                        // a project from 0.1.x that hasn't been converted
+    bool mix = false;                           // old projects: the formula in SoundCurve::mixDb
+    bool estimateBass = false;                  // guess the bass boost when the target is unknown
+    double trebleStrength = 1;                  // how much of the headphone part is left above 8 kHz
+
+    bool operator== (const Settings&) const = default;
 };
 
 class SoundCurve
@@ -48,26 +59,29 @@ public:
         : eq (std::move (eqToUse)), settings (s), data (d),
           correction (eq != nullptr ? eq->bands : std::vector<Band>()),
           tone (std::vector<Band> { { BandType::lowShelf, 150, s.bass, 0.6 }, { BandType::highShelf, 3500, s.treble, 0.6 } }),
-          boostNow (boostShelves (1.0)), boostWanted (boostShelves (0.5))
+          boosts (findBoosts()), boostNow (boostShelves (1.0)), boostWanted (boostShelves (0.5))
     {
-        // A choice this headphone can't do quietly falls back to AutoEq's own target.
-        if (eq == nullptr || ! eq->canAim (settings.aim))
+        // A choice this headphone can't do falls back to AutoEq's own target. The window says so.
+        const bool guessed = ! boosts.empty() && (settings.aim == Aim::lessBass || settings.aim == Aim::flatBass);
+        if (eq == nullptr || ! (eq->canAim (settings.aim) || guessed))
             settings.aim = Aim::autoEq;
         amount = std::clamp (settings.amount, 0.0, 100.0) / 100.0;
 
-        if (settings.mix) prepareMix();
+        if (settings.legacy && settings.mix) prepareMix();
 
         // Loudest point of the whole curve, and how loud it makes music overall.
+        std::array<double, numPoints + 1> values;
+        const auto freq = [] (int i) { return 10.0 * std::pow (2205.0, i / (double) numPoints); };
+        for (int i = 0; i <= numPoints; ++i) peak = std::max (peak, values[(size_t) i] = db (freq (i)));
+
         double sum = 0, weights = 0;
         for (int i = 0; i <= numPoints; ++i)
         {
-            const double f = 10.0 * std::pow (2205.0, i / (double) numPoints);
-            const double v = db (f), w = loudnessWeight (f);
-            peak = std::max (peak, v);
-            sum += w * std::pow (10.0, v / 10.0);
+            const double w = loudnessWeight (freq (i));
+            sum += w * std::pow (10.0, (values[(size_t) i] - peak) / 10.0);     // against the peak, so huge EQs stay in range
             weights += w;
         }
-        loudness = 10.0 * std::log10 (sum / weights);
+        loudness = peak + 10.0 * std::log10 (sum / weights);
     }
 
     Aim aimInUse() const                        { return settings.aim; }
@@ -92,31 +106,43 @@ public:
         return 0.0;
     }
 
+    /** Eases from all of the headphone part at 6 kHz to "strength" of it from 8 kHz up. */
+    static double trebleTaper (double f, double strength)
+    {
+        const double x = std::clamp (std::log (std::max (f, 1.0) / 6000.0) / std::log (8000.0 / 6000.0), 0.0, 1.0);
+        return 1.0 - (1.0 - strength) * x * x * (3.0 - 2.0 * x);
+    }
+
+    /** Bass boost found in, or guessed for, this EQ's target. */
+    double bassBoost() const                    { double t = 0; for (auto b : boosts) t += b; return t; }
+
     /**
-        Mix: the same correction made for mixing. Mix = W * (C - M) - T, in dB.
+        0.1.x's Mix, for old projects only. Mix = W * (C - M) - T, in dB.
         C is the headphone's EQ, M its average from 500 Hz to 2 kHz, W keeps all of
         it up to 6 kHz and half from 8 kHz, and T is half of the target's bass boost.
     */
     double mixDb (double f) const
     {
-        const double x = std::clamp (std::log (std::max (f, 1.0) / 6000.0) / std::log (8000.0 / 6000.0), 0.0, 1.0);
-        const double w = 1.0 - 0.5 * x * x * (3.0 - 2.0 * x);
-        return w * (correction.db (f) - mixMiddle) - mixBassCut.db (f);
+        return trebleTaper (f, 0.5) * (correction.db (f) - mixMiddle) - mixBassCut.db (f);
     }
 
     /** The whole EQ in dB, without the preamp: the solid line. */
     double db (double f) const
     {
-        return (settings.mix ? mixDb (f) : amount * (correction.db (f) + aimDb (f))) + tone.db (f) + previewDb (settings.preview, f);
+        const double headphone = settings.legacy ? (settings.mix ? mixDb (f) : amount * (correction.db (f) + aimDb (f)))
+                               : amount == 0 ? 0.0 : amount * trebleTaper (f, settings.trebleStrength) * (correction.db (f) + aimDb (f));
+        return headphone + tone.db (f) + previewDb (settings.preview, f);
     }
 
+    /** Quick estimate from 701 points. New projects use the finished filter's real peak, see Filters.h. */
     double preampDb() const                     { return -(peak + settings.headroom); }     // never above 0
     double loudnessDb() const                   { return loudness + preampDb(); }           // against the untouched sound
+    double loudnessBeforeGain() const           { return loudness; }
+    const Settings& settingsInUse() const       { return settings; }
 
-    /** How wide the stereo image is: 1 = untouched, 0 = mono. */
+    /** How wide the stereo image is with narrowing on: 1 = untouched, 0 = mono. */
     double width() const
     {
-        if (! settings.narrowPreviews) return 1.0;
         return settings.preview == Preview::phone ? 0.0 : settings.preview == Preview::laptop ? 0.4 : 1.0;
     }
 
@@ -177,11 +203,20 @@ private:
         }
     }
 
+    /** The target's bass shelves. For an unknown target there are none, unless guessing was asked for. */
+    std::vector<double> findBoosts() const
+    {
+        if (eq == nullptr) return {};
+        if (eq->target.isKnown() || settings.legacy || ! settings.estimateBass) return eq->target.bassBoosts;
+        const double g = std::clamp (correctionAverage (20, 80) - correctionAverage (200, 500), 0.0, 6.0);
+        return g > 0.1 ? std::vector<double> { g } : std::vector<double>();
+    }
+
     std::vector<Band> boostShelves (double part) const
     {
         std::vector<Band> b;
         if (eq != nullptr)
-            for (auto g : eq->target.bassBoosts) b.push_back ({ BandType::lowShelf, 105, g * part, 0.7 });
+            for (auto g : boosts) b.push_back ({ BandType::lowShelf, 105, g * part, 0.7 });
         return b;
     }
 
@@ -196,7 +231,9 @@ private:
     EqPtr eq;
     Settings settings;
     const HeadphoneData& data;
-    BandsCurve correction, tone, boostNow, boostWanted;
+    BandsCurve correction, tone;
+    std::vector<double> boosts;
+    BandsCurve boostNow, boostWanted;
     BandsCurve mixBassCut { {} };
     double mixMiddle = 0;
     double amount = 1, peak = 0, loudness = 0;

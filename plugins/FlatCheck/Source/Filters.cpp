@@ -3,7 +3,9 @@
 
 namespace flat
 {
-static std::vector<float> makeImpulse (const SoundCurve& curve, double gainDb, Phase phase, double sampleRate, bool extraLong)
+/** With "highest", the curve is first moved so its top is 0 dB, and highest says by how much. That keeps
+    even absurd EQs within range. */
+static std::vector<float> makeImpulse (const SoundCurve& curve, double gainDb, Phase phase, double sampleRate, bool extraLong, double* highest = nullptr)
 {
     const int multiple = rateMultiple (sampleRate);
     const int size = (extraLong ? 262144 : 65536) * multiple;
@@ -20,6 +22,24 @@ static std::vector<float> makeImpulse (const SoundCurve& curve, double gainDb, P
     {
         table[(size_t) i] = curve.db (std::exp (first + (last - first) * i / points)) + gainDb;
         lowest = std::min (lowest, table[(size_t) i]);
+    }
+    if (highest != nullptr)
+    {
+        // Many real corrections keep rising below 10 Hz. Making room for that would cost up to 2 dB
+        // of level for rumble nobody can hear, so down there the curve stops at its audible maximum.
+        const auto audible = table.begin() + (std::ptrdiff_t) std::ceil ((std::log (10.0) - first) / (last - first) * points);
+        *highest = *std::max_element (audible, table.end());
+        for (auto i = table.begin(); i != audible; ++i) *i = std::min (*i, *highest);
+        if (! std::isfinite (*highest) || ! std::isfinite (lowest)) return {};
+        if (std::abs (*highest) < 1e-9 && std::abs (lowest) < 1e-9)
+        {
+            // Nothing to do, so do exactly nothing.
+            std::vector<float> h (phase == Phase::linear ? (size_t) linearLength (sampleRate) : 1);
+            h[h.size() / 2] = 1;
+            return h;
+        }
+        for (auto& v : table) v -= *highest;
+        lowest -= *highest;
     }
 
     const double toLog = std::log (10.0) / 20.0;
@@ -64,7 +84,7 @@ static std::vector<float> makeImpulse (const SoundCurve& curve, double gainDb, P
     double tail = 0;
     for (int i = n * 3 / 4; i < size / 2; ++i) tail += std::abs (x[(size_t) i].real()) / size;
     if (! extraLong && tail > 0.002 * std::pow (10.0, lowest / 20))
-        return makeImpulse (curve, gainDb, phase, sampleRate, true);
+        return makeImpulse (curve, gainDb, phase, sampleRate, true, highest);
 
     std::vector<float> h ((size_t) n);
     for (int i = 0; i < n; ++i)
@@ -78,6 +98,89 @@ static std::vector<float> makeImpulse (const SoundCurve& curve, double gainDb, P
 std::vector<float> makeImpulse (const SoundCurve& curve, double gainDb, Phase phase, double sampleRate)
 {
     return makeImpulse (curve, gainDb, phase, sampleRate, false);
+}
+
+Loudest findLoudest (const std::vector<float>& h, double sampleRate)
+{
+    // Four times as many frequencies as the filter has samples, so no peak can hide between two.
+    int size = 1024;
+    while (size < 4 * (int) h.size()) size *= 2;
+    using C = std::complex<double>;
+    std::vector<C> x ((size_t) size);
+    for (size_t i = 0; i < h.size(); ++i) x[i] = h[i];
+    Fft<double> (size).forward (x.data());
+
+    const auto power = [&] (int k) { return std::norm (x[(size_t) std::abs (k)]); };
+    const auto exact = [&] (double bin)
+    {
+        const C turn = std::polar (1.0, -2 * pi * bin / size);
+        C sum = 0, z = 1;
+        for (float v : h) { sum += (double) v * z; z *= turn; }
+        return std::norm (sum);
+    };
+
+    double top = 0, at = 0;
+    for (int k = 0; k <= size / 2; ++k)
+        if (const double p = power (k); p > top) { top = p; at = k; }
+
+    // The best few local peaks: fit a parabola, then work that spot out exactly.
+    std::vector<std::pair<double, int>> tops;
+    for (int k = 1; k < size / 2; ++k)
+        if (const double p = power (k); p > top * 0.8 && p >= power (k - 1) && p > power (k + 1)) tops.push_back ({ p, k });
+    std::sort (tops.rbegin(), tops.rend());
+    for (size_t i = 0; i < std::min<size_t> (tops.size(), 6); ++i)
+    {
+        const int k = tops[i].second;
+        const double a = std::log (power (k - 1) + 1e-300), b = std::log (power (k)), c = std::log (power (k + 1) + 1e-300), bend = a - 2 * b + c;
+        const double bin = k + (bend < 0 ? std::clamp (0.5 * (a - c) / bend, -0.5, 0.5) : 0.0);
+        if (const double p = exact (bin); p > top) { top = p; at = bin; }
+    }
+    return { 10 * std::log10 (std::max (top, 1e-30)), at * sampleRate / size };
+}
+
+FinishedImpulse finishImpulse (const SoundCurve& curve, double match, double sampleRate)
+{
+    const auto& s = curve.settingsInUse();
+    FinishedImpulse out;
+    auto& g = out.gain;
+    g.phase = s.phase;
+    g.latency = s.phase == Phase::linear ? linearLength (sampleRate) / 2 : 0;
+    g.legacy = s.legacy;
+    g.match = match;
+
+    if (s.legacy)
+    {
+        // Old projects keep 0.1.1's own preamp to the last bit, even where it left too little room.
+        const double whole = curve.preampDb() + match;
+        out.samples = makeImpulse (curve, whole, s.phase, sampleRate);
+        g.headroom = -s.headroom;
+        g.trim = curve.preampDb() + s.headroom;
+        g.compare = std::min (0.0, curve.loudnessDb() + match);
+    }
+    else
+    {
+        double highest = 0;
+        out.samples = makeImpulse (curve, 0, s.phase, sampleRate, false, &highest);
+        if (out.samples.empty()) return out;
+        const auto loudest = findLoudest (out.samples, sampleRate);
+        g.headroom = -s.headroom;
+        const double top = loudest.db + highest;
+        g.trim = top > 1e-6 ? -top : 0.0;
+        const double scale = std::pow (10.0, (highest + g.trim + g.headroom) / 20);
+        if (scale != 1.0) for (auto& v : out.samples) v = (float) (v * scale);
+        g.compare = std::min (0.0, curve.loudnessBeforeGain() + g.trim + g.headroom);
+        g.loudestFreq = loudest.freq;
+        g.loudestNow = loudest.db + highest + g.trim + g.headroom;
+    }
+    out.usable = std::isfinite (g.trim) && std::isfinite (g.compare)
+                   && std::all_of (out.samples.begin(), out.samples.end(), [] (float v) { return std::isfinite (v); });
+    if (out.usable && s.legacy)
+    {
+        const auto loudest = findLoudest (out.samples, sampleRate);
+        g.loudestFreq = loudest.freq;
+        g.loudestNow = loudest.db;
+    }
+    return out;
 }
 
 //==============================================================================

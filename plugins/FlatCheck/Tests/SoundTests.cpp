@@ -1,14 +1,11 @@
-#include "PluginProcessor.h"
-#include <complex>
+#include "TestTools.h"
 #include <cstdlib>
 #include <new>
 #include <thread>
 
-using namespace flat;
-
 // Counts memory allocation while "watching" is on, to prove the audio thread does none.
-static thread_local bool watching = false;
-static std::atomic<int> allocations { 0 };
+thread_local bool watching = false;
+std::atomic<int> allocations { 0 };
 void* operator new (std::size_t n)
 {
     if (watching) ++allocations;
@@ -17,102 +14,6 @@ void* operator new (std::size_t n)
 }
 void operator delete (void* p) noexcept                 { if (watching && p != nullptr) ++allocations; std::free (p); }
 void operator delete (void* p, std::size_t) noexcept    { if (watching && p != nullptr) ++allocations; std::free (p); }
-
-namespace
-{
-using Rec = std::array<std::vector<float>, 2>;
-
-/** The cookbook formulas written out separately from the plugin's version, as AutoEq does them. */
-double referenceDb (const std::vector<Band>& bands, double f)
-{
-    std::complex<double> h = 1;
-    const auto z = std::polar (1.0, -2 * pi * f / 44100);
-    for (auto& b : bands)
-    {
-        const double A = std::pow (10, b.gain / 40), w = 2 * pi * b.freq / 44100, c = std::cos (w), al = std::sin (w) / 2 / b.q, s = 2 * std::sqrt (A) * al;
-        double n[3], d[3];
-        if (b.type == BandType::peak)          { n[0] = 1 + al * A; n[1] = -2 * c; n[2] = 1 - al * A; d[0] = 1 + al / A; d[1] = -2 * c; d[2] = 1 - al / A; }
-        else if (b.type == BandType::lowShelf) { n[0] = A * ((A + 1) - (A - 1) * c + s); n[1] = 2 * A * ((A - 1) - (A + 1) * c); n[2] = A * ((A + 1) - (A - 1) * c - s);
-                                                 d[0] = (A + 1) + (A - 1) * c + s; d[1] = -2 * ((A - 1) + (A + 1) * c); d[2] = (A + 1) + (A - 1) * c - s; }
-        else                                   { n[0] = A * ((A + 1) + (A - 1) * c + s); n[1] = -2 * A * ((A - 1) + (A + 1) * c); n[2] = A * ((A + 1) + (A - 1) * c - s);
-                                                 d[0] = (A + 1) - (A - 1) * c + s; d[1] = 2 * ((A - 1) - (A + 1) * c); d[2] = (A + 1) - (A - 1) * c - s; }
-        h *= (n[0] + n[1] * z + n[2] * z * z) / (d[0] + d[1] * z + d[2] * z * z);
-    }
-    return 20 * std::log10 (std::abs (h));
-}
-
-/** Plays audio through the plugin in uneven buffer sizes. */
-template <typename Before>
-Rec play (FlatCheckProcessor& p, const Rec& in, Before before, bool steady = false)
-{
-    juce::Random random (7);
-    juce::MidiBuffer midi;
-    Rec out { std::vector<float> (in[0].size()), std::vector<float> (in[0].size()) };
-    for (size_t at = 0; at < in[0].size();)
-    {
-        const int n = (int) std::min (in[0].size() - at, steady ? (size_t) 512 : (size_t) (1 + random.nextInt (900)));
-        juce::AudioBuffer<float> b (2, n);
-        for (int c = 0; c < 2; ++c) b.copyFrom (c, 0, in[(size_t) c].data() + at, n);
-        before (at);
-        watching = true;
-        p.processBlock (b, midi);
-        watching = false;
-        for (int c = 0; c < 2; ++c) std::copy_n (b.getReadPointer (c), n, out[(size_t) c].begin() + (std::ptrdiff_t) at);
-        at += (size_t) n;
-    }
-    return out;
-}
-Rec play (FlatCheckProcessor& p, const Rec& in)     { return play (p, in, [] (size_t) {}); }
-
-/** The plugin's real response, measured with a click, in dB at any frequency. */
-struct Measured
-{
-    Measured (FlatCheckProcessor& p, double sampleRate) : rate (sampleRate), size (131072 * (size_t) rateMultiple (sampleRate)), x (size)
-    {
-        p.prepareToPlay (rate, 512);
-        Rec in { std::vector<float> (size), std::vector<float> (size) };
-        in[0][0] = in[1][0] = 1;
-        const auto out = play (p, in);
-        for (size_t i = 0; i < size; ++i) x[i] = out[0][i];
-        Fft<double> ((int) size).forward (x.data());
-    }
-    double db (double f) const
-    {
-        const double at = f * (double) size / rate;
-        const auto i = (size_t) at;
-        const double a = std::abs (x[i]), b = std::abs (x[i + 1]);
-        return 20 * std::log10 (a + (at - (double) i) * (b - a));
-    }
-    double rate; size_t size; std::vector<std::complex<double>> x;
-};
-
-/** Biggest gap between the measured response and a formula, ignoring overall gain. */
-template <typename F>
-double worstGap (const Measured& m, F want, double gain, double low = 20, double high = 20000)
-{
-    double worst = 0;
-    for (int i = 0; i <= 600; ++i)
-    {
-        const double f = low * std::pow (high / low, i / 600.0);
-        worst = std::max (worst, std::abs (m.db (f) - gain - want (f)));
-    }
-    return worst;
-}
-
-int profileWhere (FlatCheckProcessor& p, int& model, std::function<bool (const Profile&, const Source&, const Target&)> test, int skip = 0)
-{
-    for (model = 0; model < (int) p.data->models.size(); ++model)
-        for (size_t k = 0; k < p.data->models[(size_t) model].profiles.size(); ++k)
-        {
-            const auto& q = p.data->models[(size_t) model].profiles[k];
-            if (test (q, p.data->sources[(size_t) q.source], p.data->targets[(size_t) q.target]) && --skip < 0) return (int) k;
-        }
-    return -1;
-}
-
-double preamp (FlatCheckProcessor& p)   { const auto s = p.snapshot(); return SoundCurve (s.eq, s.settings, *p.data).preampDb(); }
-juce::String dB (double v)              { return juce::String (v, 4) + " dB"; }
-}
 
 //==============================================================================
 struct SoundTests : juce::UnitTest
@@ -270,14 +171,13 @@ struct SoundTests : juce::UnitTest
             logMessage ("  worst of 10 random headphones: " + dB (worst));
             expect (worst < 0.6);
 
-            // Bypass is the input, late by the same amount and only turned down.
+            // Compare dry (the old Bypass) is the input, late by the same amount and only turned down.
             p.setParam ("bypass", 1);
             p.prepareToPlay (48000, 512);
             Rec in { std::vector<float> (40000), std::vector<float> (40000) };
             for (auto& ch : in) for (auto& v : ch) v = random.nextFloat() - 0.5f;
             const auto out = play (p, in);
-            const auto s = p.snapshot();
-            const auto gain = juce::Decibels::decibelsToGain ((float) SoundCurve (s.eq, s.settings, *p.data).loudnessDb());
+            const auto gain = juce::Decibels::decibelsToGain ((float) gains (p).compare);
             float off = 0;
             for (size_t i = 8192; i < 40000; ++i) off = std::max (off, std::abs (out[1][i] - gain * in[1][i - 8192]));
             expect (off < 1e-6f && gain <= 1.0f);
@@ -310,7 +210,7 @@ struct SoundTests : juce::UnitTest
         }
         p.setParam ("phase", 0); p.setParam ("exportOff", 1); p.setParam ("preview", 0);
 
-        beginTest ("Bypass: same loudness, never louder, no clicks");
+        beginTest ("Compare dry: same loudness, never louder, no clicks");
         {
             p.setParam ("bass", 6);
             p.prepareToPlay (48000, 512);
@@ -362,7 +262,7 @@ struct SoundTests : juce::UnitTest
             q.setStateInformation (state.getData(), (int) state.getSize());
             const auto a = p.snapshot(), b = q.snapshot();
             expect (b.eq != nullptr && b.eq->bands == a.eq->bands && b.eq->name == a.eq->name && b.eq->target.name == a.eq->target.name && b.eq->target.bassBoosts == a.eq->target.bassBoosts);
-            for (auto* id : { "amount", "bass", "treble", "aim", "preview", "bypass", "phase", "headroom", "narrow", "exportOff" })
+            for (auto* id : { "amount", "bass", "treble", "aim", "preview", "bypass", "phase", "headroom", "narrow", "exportOff", "unity", "mono", "trebleStrength", "guessBass" })
                 expectEquals (q.param (id), p.param (id), id);
             q.getStateInformation (again);
             expect (state == again);
@@ -453,6 +353,7 @@ struct SoundTests : juce::UnitTest
 static SoundTests soundTests;
 
 //==============================================================================
+// 0.1.x's own Mix, which old projects keep. What Mix does now is tested in PathTests.cpp.
 struct MixTests : juce::UnitTest
 {
     MixTests() : juce::UnitTest ("Mix", "mix") {}
@@ -494,6 +395,7 @@ struct MixTests : juce::UnitTest
     {
         FlatCheckProcessor p;
         p.resetEverything();
+        makeOld (p);
         int m = 0;
         const auto pick = [&] (auto test, int skip = 0) { const int k = profileWhere (p, m, test, skip); expect (k >= 0); p.chooseHeadphone (m, k); };
 
@@ -557,6 +459,7 @@ struct MixTests : juce::UnitTest
             for (auto& c : in) for (auto& v : c) v = r.nextFloat() - 0.5f;
             FlatCheckProcessor never;
             never.resetEverything();
+            makeOld (never);
             for (auto* q : { &p, &never })
             {
                 q->chooseHeadphone (q->data->find ("Sennheiser HD 600"));
@@ -606,6 +509,7 @@ struct MixTests : juce::UnitTest
                     auto e = std::make_shared<LoadedEq>();
                     e->name = model.name; e->bands = q.bands; e->target = p.data->targets[(size_t) q.target];
                     Settings s;
+                    s.legacy = s.estimateBass = true;
                     const SoundCurve normal (e, s, *p.data);
                     s.mix = true;
                     const SoundCurve mixed (e, s, *p.data);
